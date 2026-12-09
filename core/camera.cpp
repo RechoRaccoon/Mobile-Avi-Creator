@@ -1,0 +1,93 @@
+#include "camera.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace avi {
+namespace {
+
+constexpr float kPi = 3.14159265358979f;
+constexpr float kMaxPitch = kPi * 0.5f - 0.01f;
+
+void cross(const float a[3], const float b[3], float out[3]) {
+    out[0] = a[1] * b[2] - a[2] * b[1];
+    out[1] = a[2] * b[0] - a[0] * b[2];
+    out[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+void normalize(float v[3]) {
+    float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (l > 0.0f) { v[0] /= l; v[1] /= l; v[2] /= l; }
+}
+
+// Camera basis: forward (eye to target), right, up.
+void basis(const CameraState& s, float f[3], float r[3], float u[3]) {
+    float cp = std::cos(s.pitch);
+    f[0] = -cp * std::sin(s.yaw);
+    f[1] = -std::sin(s.pitch);
+    f[2] = -cp * std::cos(s.yaw);
+    const float worldUp[3] = {0.0f, 1.0f, 0.0f};
+    cross(f, worldUp, r);
+    normalize(r);
+    cross(r, f, u);
+}
+
+}  // namespace
+
+void Camera::orbit(float dx, float dy) {
+    state.yaw -= dx * kPi;
+    state.pitch = std::clamp(state.pitch + dy * kPi, -kMaxPitch, kMaxPitch);
+}
+
+void Camera::zoom(float scale) {
+    if (scale <= 0.0f) return;
+    state.distance = std::clamp(state.distance / scale, 0.05f, 100.0f);
+}
+
+void Camera::pan(float dx, float dy) {
+    float f[3], r[3], u[3];
+    basis(state, f, r, u);
+    // Size of the view height at the target's distance, so the model follows the fingers.
+    float h = 2.0f * state.distance * std::tan(kFov * 0.5f);
+    for (int i = 0; i < 3; i++) state.target[i] += (-dx * r[i] + dy * u[i]) * h;
+}
+
+void Camera::eye(float out[3]) const {
+    float f[3], r[3], u[3];
+    basis(state, f, r, u);
+    for (int i = 0; i < 3; i++) out[i] = state.target[i] - f[i] * state.distance;
+}
+
+void Camera::viewProjection(float aspect, float out[16]) const {
+    float f[3], r[3], u[3], e[3];
+    basis(state, f, r, u);
+    eye(e);
+
+    float view[16] = {
+        r[0], u[0], -f[0], 0.0f,
+        r[1], u[1], -f[1], 0.0f,
+        r[2], u[2], -f[2], 0.0f,
+        -(r[0] * e[0] + r[1] * e[1] + r[2] * e[2]),
+        -(u[0] * e[0] + u[1] * e[1] + u[2] * e[2]),
+        (f[0] * e[0] + f[1] * e[1] + f[2] * e[2]),
+        1.0f,
+    };
+
+    float n = state.distance * 0.01f, fa = state.distance * 100.0f;
+    float t = 1.0f / std::tan(kFov * 0.5f);
+    float proj[16] = {
+        t / aspect, 0, 0, 0,
+        0, t, 0, 0,
+        0, 0, (fa + n) / (n - fa), -1,
+        0, 0, 2 * fa * n / (n - fa), 0,
+    };
+
+    for (int c = 0; c < 4; c++)
+        for (int rr = 0; rr < 4; rr++) {
+            float s = 0.0f;
+            for (int k = 0; k < 4; k++) s += proj[k * 4 + rr] * view[c * 4 + k];
+            out[c * 4 + rr] = s;
+        }
+}
+
+}  // namespace avi

@@ -1,0 +1,103 @@
+package com.rechoraccoon.avicreator
+
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+
+/**
+ * One measurement system for every piece of UI, so corners and edges line up everywhere.
+ * Panels have the outer radius; items inside a panel sit one pad in and use the inner radius,
+ * so their corners are concentric with the panel's.
+ */
+object Ui {
+    const val ITEM = 48f      // dp, a square button
+    const val PAD = 4f        // dp, panel edge to item
+    const val MARGIN = 12f    // dp, screen edge to panel, and panel to panel
+    const val RADIUS = 12f    // dp, panel corners
+    const val INNER = RADIUS - PAD
+    const val STROKE = 1.5f   // dp, panel outline
+    const val PANEL = ITEM + PAD * 2
+
+    const val BLACK = 0xFF000000.toInt()
+    const val WHITE = 0xFFFFFFFF.toInt()
+}
+
+enum class Icon { MENU, SELECT, PAINT, POLYGON, MODEL, AVATAR, UNDO, REDO, SAVE }
+
+/** Icons drawn as strokes on a 24 unit grid. */
+object Icons {
+    private val path = Path()
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    fun draw(c: Canvas, icon: Icon, box: RectF, color: Int) {
+        val s = box.width() * 0.5f / 24f  // the icon fills half of its button
+        c.save()
+        c.translate(box.centerX() - 12f * s, box.centerY() - 12f * s)
+        c.scale(s, s)
+        stroke.color = color
+        stroke.strokeWidth = 1.75f
+        fill.color = color
+        path.reset()
+        when (icon) {
+            Icon.MENU -> {
+                line(4f, 7f, 20f, 7f); line(4f, 12f, 20f, 12f); line(4f, 17f, 20f, 17f)
+            }
+            Icon.SELECT -> {
+                path.moveTo(6f, 3.5f); path.lineTo(6f, 19f); path.lineTo(10f, 15.2f)
+                path.lineTo(12.8f, 21f); path.lineTo(15f, 20f); path.lineTo(12.3f, 14.2f)
+                path.lineTo(17.8f, 14.2f); path.close()
+            }
+            Icon.PAINT -> {
+                line(20f, 4f, 13.5f, 10.5f)
+                path.moveTo(14.5f, 11.5f); path.lineTo(12.5f, 9.5f)
+                path.quadTo(9f, 9.5f, 8.5f, 13.5f)
+                path.quadTo(8f, 17.5f, 4f, 19.5f)
+                path.quadTo(12f, 21f, 14f, 15f)
+                path.quadTo(14.8f, 12.8f, 14.5f, 11.5f); path.close()
+            }
+            Icon.POLYGON -> {
+                path.moveTo(12f, 4.5f); path.lineTo(20f, 18.5f); path.lineTo(4f, 18.5f); path.close()
+                dot(12f, 4.5f); dot(20f, 18.5f); dot(4f, 18.5f)
+            }
+            Icon.MODEL -> {
+                path.moveTo(12f, 3f); path.lineTo(20f, 7.5f); path.lineTo(20f, 16.5f)
+                path.lineTo(12f, 21f); path.lineTo(4f, 16.5f); path.lineTo(4f, 7.5f); path.close()
+                path.moveTo(4f, 7.5f); path.lineTo(12f, 12f); path.lineTo(20f, 7.5f)
+                path.moveTo(12f, 12f); path.lineTo(12f, 21f)
+            }
+            Icon.AVATAR -> {
+                path.addCircle(12f, 8f, 3.5f, Path.Direction.CW)
+                path.moveTo(5f, 20f); path.quadTo(5f, 14f, 12f, 14f); path.quadTo(19f, 14f, 19f, 20f)
+            }
+            Icon.UNDO -> arrowBack(false)
+            Icon.REDO -> arrowBack(true)
+            Icon.SAVE -> {
+                path.moveTo(4f, 4f); path.lineTo(16f, 4f); path.lineTo(20f, 8f)
+                path.lineTo(20f, 20f); path.lineTo(4f, 20f); path.close()
+                path.moveTo(8f, 4f); path.lineTo(8f, 9f); path.lineTo(15f, 9f); path.lineTo(15f, 4f)
+                path.moveTo(7.5f, 20f); path.lineTo(7.5f, 14f); path.lineTo(16.5f, 14f); path.lineTo(16.5f, 20f)
+            }
+        }
+        c.drawPath(path, stroke)
+        c.restore()
+    }
+
+    private fun line(x0: Float, y0: Float, x1: Float, y1: Float) { path.moveTo(x0, y0); path.lineTo(x1, y1) }
+
+    private fun dot(x: Float, y: Float) = path.addCircle(x, y, 1.2f, Path.Direction.CW)
+
+    private fun arrowBack(mirror: Boolean) {
+        fun x(v: Float) = if (mirror) 24f - v else v
+        path.moveTo(x(9f), 5f); path.lineTo(x(4f), 10f); path.lineTo(x(9f), 15f)
+        path.moveTo(x(4f), 10f); path.lineTo(x(14f), 10f)
+        path.quadTo(x(20f), 10f, x(20f), 15f)
+        path.quadTo(x(20f), 20f, x(14f), 20f)
+        path.lineTo(x(11f), 20f)
+    }
+}
