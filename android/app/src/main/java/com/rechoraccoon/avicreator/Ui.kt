@@ -23,7 +23,12 @@ object Ui {
     const val WHITE = 0xFFFFFFFF.toInt()
 }
 
-enum class Icon { MENU, SELECT, PAINT, POLYGON, MODEL, AVATAR, UNDO, REDO, SAVE, PLUS }
+enum class Icon {
+    MENU, SELECT, PAINT, POLYGON, MODEL, AVATAR, UNDO, REDO, SAVE, PLUS,
+    // Builder: what a tap selects, the shapes it adds, mirror, and the hold ring's actions (BuilderIcons).
+    PART_OBJECT, PART_FACE, PART_EDGE, PART_POINT, BOX, PLANE, CYLINDER, SPHERE, CONE, MIRROR,
+    EXTRUDE, INSET, BEVEL, LOOP_CUT, MERGE, DELETE,
+}
 
 /** Icons drawn as strokes on a 24 unit grid. */
 object Icons {
@@ -36,6 +41,7 @@ object Icons {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     fun draw(c: Canvas, icon: Icon, box: RectF, color: Int) {
+        if (BuilderIcons.draw(c, icon, box, color)) return
         val s = box.width() * 0.5f / 24f  // the icon fills half of its button
         c.save()
         c.translate(box.centerX() - 12f * s, box.centerY() - 12f * s)
@@ -86,6 +92,7 @@ object Icons {
                 path.moveTo(8f, 4f); path.lineTo(8f, 9f); path.lineTo(15f, 9f); path.lineTo(15f, 4f)
                 path.moveTo(7.5f, 20f); path.lineTo(7.5f, 14f); path.lineTo(16.5f, 14f); path.lineTo(16.5f, 20f)
             }
+            else -> Unit  // BuilderIcons drew it above
         }
         c.drawPath(path, stroke)
         c.restore()

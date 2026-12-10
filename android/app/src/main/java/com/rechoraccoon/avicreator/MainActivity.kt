@@ -21,6 +21,7 @@ class MainActivity : Activity(), Hud.Host {
     private lateinit var state: AppState
     private lateinit var viewport: Viewport
     private lateinit var hud: Hud
+    private lateinit var builder: BuilderTool
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
@@ -35,6 +36,9 @@ class MainActivity : Activity(), Hud.Host {
         root.setBackgroundColor(Ui.BLACK)
         root.addView(viewport)
         root.addView(hud)
+        builder = BuilderTool(this, viewport, hud, state)
+        Input.register(Tool.MODEL, builder)
+        root.addView(builder.layer)
         setContentView(root)
 
         goFullscreen()
@@ -57,6 +61,7 @@ class MainActivity : Activity(), Hud.Host {
     /** Loads a project's model off the UI thread. A model that will not load sends the user back to the grid. */
     private fun load(project: Project, frame: Boolean, thumbnail: Boolean, onFail: () -> Unit = {}) {
         Core.clearModel()
+        BuilderCore.load(runCatching { builderFile(project).readText() }.getOrDefault(""))
         viewport.requestRender()
         io.execute {
             val ok = Core.loadModel(project.model.path)
@@ -77,6 +82,14 @@ class MainActivity : Activity(), Hud.Host {
     /** A project's tile cover: the view at its last save. */
     private fun saveThumbnail(project: Project) {
         viewport.capture(THUMB) { bmp -> io.execute { writePng(bmp, project.thumbnail) } }
+    }
+
+    private fun writeText(text: String, target: File) {
+        runCatching {
+            val tmp = File(target.parentFile, target.name + ".tmp")
+            tmp.outputStream().use { it.write(text.toByteArray()); it.fd.sync() }
+            tmp.renameTo(target)
+        }
     }
 
     private fun writePng(bmp: Bitmap, target: File) {
@@ -143,13 +156,26 @@ class MainActivity : Activity(), Hud.Host {
 
     // ------------------------------------------------------------------ Hud.Host
 
-    override fun onUndo() = Unit  // nothing is undoable until editing tools exist
+    override fun onUndo() {
+        if (BuilderCore.undo()) viewport.requestRender()
+    }
 
-    override fun onRedo() = Unit
+    override fun onRedo() {
+        if (BuilderCore.redo()) viewport.requestRender()
+    }
+
+    /** Meshes made with the Builder, kept beside the project's model. */
+    private fun builderFile(project: Project) = File(project.dir, "builder.txt")
 
     private fun saveAll(): Boolean {
         state.camera = Core.getCamera()
-        state.project?.let { id -> state.project(id)?.let { saveThumbnail(it) } }
+        state.project?.let { id ->
+            state.project(id)?.let {
+                saveThumbnail(it)
+                val text = BuilderCore.save()
+                io.execute { writeText(text, builderFile(it)) }
+            }
+        }
         return state.save()
     }
 
