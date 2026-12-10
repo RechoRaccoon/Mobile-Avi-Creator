@@ -11,12 +11,15 @@ import kotlin.math.hypot
 
 /** The model view. One finger orbits, pinch zooms, two fingers pan. Draws only when something changes. */
 @SuppressLint("ViewConstructor")
-class Viewport(context: Context) : GLSurfaceView(context) {
+class Viewport(context: Context, private val state: AppState) : GLSurfaceView(context) {
 
     private var lastX = 0f
     private var lastY = 0f
     private var lastSpan = 0f
     private var lastCount = 0
+
+    /** The tool that owns the current one-finger press, if any. */
+    private var toolPress: ToolInput? = null
 
     init {
         setEGLContextClientVersion(3)
@@ -45,6 +48,41 @@ class Viewport(context: Context) : GLSurfaceView(context) {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        // The selected tool gets first say over one finger; a second finger hands the gesture to the camera.
+        toolPress?.let { t ->
+            if (e.actionMasked != MotionEvent.ACTION_POINTER_DOWN) {
+                t.onPointer(e)
+                if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) toolPress = null
+                requestRender()
+                return true
+            }
+            val c = MotionEvent.obtain(e)
+            c.action = MotionEvent.ACTION_CANCEL
+            t.onPointer(c)
+            c.recycle()
+            toolPress = null
+            lastCount = -1
+        }
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            val t = Input.of(state.tool)
+            if (t != null && t.onPointer(e)) {
+                toolPress = t
+                requestRender()
+                return true
+            }
+        }
+        return camera(e)
+    }
+
+    override fun onGenericMotionEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_HOVER_MOVE || e.actionMasked == MotionEvent.ACTION_HOVER_ENTER) {
+            Input.of(state.tool)?.onHover(e.x, e.y)
+            return true
+        }
+        return super.onGenericMotionEvent(e)
+    }
+
+    private fun camera(e: MotionEvent): Boolean {
         val count = e.pointerCount
         var cx = 0f
         var cy = 0f

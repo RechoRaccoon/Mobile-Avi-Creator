@@ -134,17 +134,20 @@ void Renderer::draw() {
     std::shared_ptr<Scene> scene;
     std::vector<char> visible;
     std::vector<Overlay> overlays;
+    std::vector<BeforeDraw> beforeDraw;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         camera_.viewProjection(float(width_) / float(height_), vp);
         scene = scene_;
         visible = visible_;
         overlays = overlays_;
+        beforeDraw = beforeDraw_;
     }
     if (scene != drawn_) {
         drawn_ = scene;
         upload();
     }
+    for (BeforeDraw& hook : beforeDraw) hook(drawn_.get(), textures_);
 
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (drawn_) {
@@ -204,6 +207,11 @@ unsigned Renderer::materialTexture(int material) const {
 void Renderer::addOverlay(Overlay overlay) {
     std::lock_guard<std::mutex> l(mutex_);
     overlays_.push_back(std::move(overlay));
+}
+
+void Renderer::addBeforeDraw(BeforeDraw hook) {
+    std::lock_guard<std::mutex> l(mutex_);
+    beforeDraw_.push_back(std::move(hook));
 }
 
 void Renderer::setScene(std::shared_ptr<Scene> scene) {
