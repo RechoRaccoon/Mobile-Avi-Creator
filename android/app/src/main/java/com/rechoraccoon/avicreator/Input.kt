@@ -12,7 +12,8 @@ interface ToolInput {
     /**
      * A single finger, a stylus, or the left mouse button on the model, in viewport pixels. Return true from
      * ACTION_DOWN to own the press: the rest of it comes here, and a second finger sends ACTION_CANCEL before
-     * the camera takes over. Return false and the press moves the camera instead. Alt + left drag and the
+     * the camera takes over. Return false and the press moves the camera instead. With touch, returning false
+     * from a later ACTION_MOVE sends ACTION_CANCEL and hands the rest of the drag to the camera. Alt + left drag and the
      * right and middle mouse buttons always move the camera and never come here.
      */
     fun onPointer(e: MotionEvent): Boolean = false

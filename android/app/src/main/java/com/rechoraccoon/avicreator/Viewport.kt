@@ -50,7 +50,14 @@ class Viewport(context: Context, private val state: AppState) : GLSurfaceView(co
         // A press the tool took stays with it until a second finger lands.
         toolPress?.let { t ->
             if (e.actionMasked != MotionEvent.ACTION_POINTER_DOWN) {
-                t.onPointer(e)
+                val used = t.onPointer(e)
+                // A tool may hand a drag to the camera by declining a move, for example once a tap turns into an orbit.
+                if (!used && e.actionMasked == MotionEvent.ACTION_MOVE) {
+                    cancel(t, e)
+                    lastCount = -1  // this move only measures, so the view doesn't jump
+                    camera(e)
+                    return true
+                }
                 if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) toolPress = null
                 requestRender()
                 return true
