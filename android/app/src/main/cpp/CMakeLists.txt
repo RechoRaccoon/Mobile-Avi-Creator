@@ -7,12 +7,17 @@ set(CORE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../core)
 
 add_library(avicore SHARED
     jni.cpp
+    select_jni.cpp
     ${CORE}/camera.cpp
     ${CORE}/renderer_gles.cpp
     ${CORE}/fbx_import.cpp
+    ${CORE}/selection.cpp
+    ${CORE}/pick.cpp
+    ${CORE}/select_tool.cpp
+    ${CORE}/selection_overlay_gles.cpp
     ${CORE}/third_party/ufbx.c)
 target_include_directories(avicore PRIVATE ${CORE})
 set_source_files_properties(${CORE}/third_party/ufbx.c PROPERTIES COMPILE_OPTIONS "-w")
 target_compile_options(avicore PRIVATE -O2 -fvisibility=hidden -ffunction-sections -fdata-sections)
 target_link_options(avicore PRIVATE -Wl,--gc-sections -Wl,-s)
-target_link_libraries(avicore GLESv3)
+target_link_libraries(avicore GLESv3 EGL)
