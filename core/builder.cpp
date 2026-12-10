@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -306,15 +307,21 @@ void Builder::scale(const Vec3& s) {
 
 std::vector<Op> Builder::ops() const {
     switch (part) {
-    case Part::Object: return selected.empty() ? std::vector<Op>{} : std::vector<Op>{Op::Delete};
+    case Part::Object:
+        if (selected.empty()) return {};
+        if (selected.size() > 1) return {Op::Duplicate, Op::Join, Op::Delete};
+        return {Op::Subdivide, Op::Smooth, Op::Duplicate, Op::Flip, Op::Delete};
     case Part::Face:
-        return selected.empty() ? std::vector<Op>{}
-                                : std::vector<Op>{Op::Extrude, Op::Inset, Op::Bevel, Op::LoopCut, Op::Delete};
+        if (selected.empty()) return {};
+        return {Op::Extrude, Op::Inset, Op::Bevel,     Op::LoopCut,  Op::Subdivide, Op::Smooth,
+                Op::Duplicate, Op::Flip, Op::Separate, Op::Merge, Op::Delete};
     case Part::Edge:
-        return edges.empty() ? std::vector<Op>{}
-                             : std::vector<Op>{Op::Extrude, Op::Bevel, Op::LoopCut, Op::Merge, Op::Delete};
+        if (edges.empty()) return {};
+        return {Op::Extrude, Op::Bevel, Op::LoopCut, Op::Subdivide, Op::Bridge,
+                Op::Fill,    Op::Smooth, Op::Merge, Op::Delete};
     case Part::Point:
-        return selected.empty() ? std::vector<Op>{} : std::vector<Op>{Op::Bevel, Op::Merge, Op::Delete};
+        if (selected.empty()) return {};
+        return {Op::Bevel, Op::Connect, Op::Fill, Op::Smooth, Op::Merge, Op::Delete};
     }
     return {};
 }
@@ -520,6 +527,203 @@ void Builder::remove() {
         m.deletePoints(pts);
     }
     selected.clear();
+    edges.clear();
+}
+
+void Builder::selectAll() {
+    if (part == Part::Object) {
+        if (selected.size() == objects.size()) { selected.clear(); return; }
+        selected.clear();
+        for (int o = 0; o < int(objects.size()); ++o) selected.push_back(o);
+        if (active < 0 && !objects.empty()) active = 0;
+        return;
+    }
+    if (active < 0 || active >= int(objects.size())) return;
+    const PolyMesh& m = objects[active];
+    std::vector<int> all(m.faces.size());
+    for (size_t i = 0; i < all.size(); ++i) all[i] = int(i);
+    size_t before = part == Part::Edge ? edges.size() : selected.size();
+    selectFaces(all);
+    size_t after = part == Part::Edge ? edges.size() : selected.size();
+    if (after == before) clear();
+}
+
+void Builder::invert() {
+    if (part == Part::Object) {
+        std::vector<int> out;
+        for (int o = 0; o < int(objects.size()); ++o)
+            if (std::find(selected.begin(), selected.end(), o) == selected.end()) out.push_back(o);
+        selected = out;
+        return;
+    }
+    if (active < 0) return;
+    const PolyMesh& m = objects[active];
+    if (part == Part::Face) {
+        std::unordered_set<int> in(selected.begin(), selected.end());
+        selected.clear();
+        for (int f = 0; f < int(m.faces.size()); ++f) if (!in.count(f)) selected.push_back(f);
+    } else if (part == Part::Point) {
+        std::unordered_set<int> in(selected.begin(), selected.end());
+        selected.clear();
+        for (int p = 0; p < int(m.points.size()); ++p) if (!in.count(p)) selected.push_back(p);
+    } else {
+        std::set<std::array<int, 2>> in(edges.begin(), edges.end());
+        edges.clear();
+        std::set<std::array<int, 2>> seen;
+        for (const auto& f : m.faces)
+            for (size_t i = 0; i < f.size(); ++i) {
+                auto e = ordered({f[i], f[(i + 1) % f.size()]});
+                if (!in.count(e) && seen.insert(e).second) edges.push_back(e);
+            }
+    }
+}
+
+void Builder::selectLinked() {
+    if (part == Part::Object || active < 0) return;
+    const PolyMesh& m = objects[active];
+    // Start from every face that touches the selection.
+    auto pts = selectedPoints();
+    std::unordered_set<int> in(pts.begin(), pts.end());
+    std::vector<int> seed;
+    for (int f = 0; f < int(m.faces.size()); ++f)
+        for (int q : m.faces[f])
+            if (in.count(q)) { seed.push_back(f); break; }
+    selectFaces(m.linkedFaces(seed));
+}
+
+void Builder::selectFaces(const std::vector<int>& faces) {
+    if (active < 0) return;
+    const PolyMesh& m = objects[active];
+    selected.clear();
+    edges.clear();
+    if (part == Part::Face || part == Part::Object) {
+        if (part == Part::Face) selected = faces;
+        else selected = {active};
+    } else if (part == Part::Point) {
+        selected = m.pointsOfFaces(faces);
+    } else {
+        std::set<std::array<int, 2>> seen;
+        for (int f : faces) {
+            const auto& q = m.faces[f];
+            for (size_t i = 0; i < q.size(); ++i) {
+                auto e = ordered({q[i], q[(i + 1) % q.size()]});
+                if (seen.insert(e).second) edges.push_back(e);
+            }
+        }
+    }
+}
+
+void Builder::setSubdivide(int levels, float smooth) {
+    fromBase();
+    if (active < 0) return;
+    PolyMesh& m = objects[active];
+    std::vector<int> faces = selectedFaces();
+    if (mirror && part != Part::Object) for (int f : twinFaces(m, faces)) faces.push_back(f);
+    if (faces.empty()) {
+        // Edges with no whole face between them: cut each in half.
+        auto list = selectedEdges();
+        if (list.empty()) return;
+        auto made = m.splitEdges(list);
+        if (part == Part::Point) for (int p : made) selected.push_back(p);
+        else if (part == Part::Edge) {
+            // The halves of each edge stay selected.
+            std::vector<std::array<int, 2>> halves;
+            for (size_t i = 0; i < list.size() && i < made.size(); ++i) {
+                halves.push_back(ordered({list[i][0], made[i]}));
+                halves.push_back(ordered({made[i], list[i][1]}));
+            }
+            edges = halves;
+        }
+        return;
+    }
+    for (int l = 0; l < std::clamp(levels, 1, 4); ++l) faces = m.subdivide(faces, smooth);
+    if (part != Part::Object) selectFaces(faces);
+}
+
+void Builder::setSmooth(float amount) {
+    fromBase();
+    if (active < 0) return;
+    PolyMesh& m = objects[active];
+    auto pts = selectedPoints();
+    if (mirror && part != Part::Object) for (int p : twins(m, pts)) pts.push_back(p);
+    m.relax(pts, std::clamp(amount, 0.0f, 1.0f) * 0.5f, 10);
+}
+
+void Builder::duplicate() {
+    if (part == Part::Object) {
+        std::vector<int> made;
+        for (int o : selected) {
+            objects.push_back(objects[o]);
+            made.push_back(int(objects.size()) - 1);
+        }
+        selected = made;
+        if (!made.empty()) active = made.back();
+        return;
+    }
+    if (active < 0) return;
+    auto faces = selectedFaces();
+    if (faces.empty()) return;
+    selectFaces(objects[active].duplicateFaces(faces));
+}
+
+void Builder::fill() {
+    if (active < 0 || part == Part::Object || part == Part::Face) return;
+    PolyMesh& m = objects[active];
+    int f = m.fill(selectedPoints(), selectedEdges());
+    if (f >= 0 && part == Part::Edge) selectFaces({f});
+}
+
+void Builder::bridge() {
+    if (active < 0 || part == Part::Object) return;
+    auto made = objects[active].bridge(selectedEdges());
+    if (!made.empty()) selectFaces(made);
+}
+
+void Builder::connect() {
+    if (active < 0 || part != Part::Point) return;
+    objects[active].connect(selected);
+}
+
+void Builder::flip() {
+    if (active < 0) return;
+    PolyMesh& m = objects[active];
+    auto faces = selectedFaces();
+    if (mirror && part != Part::Object) for (int f : twinFaces(m, faces)) faces.push_back(f);
+    m.flipFaces(faces);
+}
+
+void Builder::join() {
+    if (part != Part::Object || selected.size() < 2) return;
+    std::vector<int> ids = selected;
+    std::sort(ids.begin(), ids.end());
+    int keep = ids[0];
+    for (size_t i = 1; i < ids.size(); ++i) objects[keep].append(objects[ids[i]]);
+    for (size_t i = ids.size() - 1; i >= 1; --i) objects.erase(objects.begin() + ids[i]);
+    active = keep;
+    selected = {keep};
+}
+
+void Builder::separate() {
+    if (active < 0 || part == Part::Object) return;
+    auto faces = selectedFaces();
+    PolyMesh& m = objects[active];
+    if (faces.empty() || faces.size() == m.faces.size()) return;
+    PolyMesh out;
+    std::unordered_map<int, int> copy;
+    for (int f : faces) {
+        std::vector<int> q;
+        for (int p : m.faces[f]) {
+            auto [it, fresh] = copy.try_emplace(p, int(out.points.size()));
+            if (fresh) out.points.push_back(m.points[p]);
+            q.push_back(it->second);
+        }
+        out.faces.push_back(q);
+    }
+    m.deleteFaces(faces);
+    objects.push_back(std::move(out));
+    active = int(objects.size()) - 1;
+    part = Part::Object;
+    selected = {active};
     edges.clear();
 }
 

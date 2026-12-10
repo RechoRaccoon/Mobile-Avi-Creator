@@ -28,6 +28,8 @@ enum class Icon {
     // Builder: what a tap selects, the shapes it adds, mirror, and the hold ring's actions (BuilderIcons).
     PART_OBJECT, PART_FACE, PART_EDGE, PART_POINT, BOX, PLANE, CYLINDER, SPHERE, CONE, MIRROR,
     EXTRUDE, INSET, BEVEL, LOOP_CUT, MERGE, DELETE,
+    SUBDIVIDE, SMOOTH, DUPLICATE, FILL, BRIDGE, CONNECT, FLIP, JOIN, SEPARATE,
+    TOOLS, MOVE, ROTATE, SCALE, SELECT_ALL, SELECT_LINKED,
 }
 
 /** Icons drawn as strokes on a 24 unit grid. */

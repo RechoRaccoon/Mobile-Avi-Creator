@@ -644,3 +644,367 @@ void PolyMesh::triangulate(std::vector<float>& out, std::vector<int>& triangleFa
 }
 
 }  // namespace avi
+
+namespace avi {
+
+// ------------------------------------------------------------------ more edits
+
+std::vector<int> PolyMesh::subdivide(const std::vector<int>& faceIds, float smooth) {
+    smooth = std::clamp(smooth, 0.0f, 1.0f);
+    std::unordered_set<int> inSel(faceIds.begin(), faceIds.end());
+    if (inSel.empty()) return {};
+    auto ef = edgeFaces(*this);
+
+    // Face points for every face beside the selection too, since smoothing reads them.
+    std::unordered_map<int, Vec3> facePt;
+    auto fp = [&](int f) {
+        auto it = facePt.find(f);
+        if (it != facePt.end()) return it->second;
+        return facePt[f] = faceCenter(f);
+    };
+
+    // Edge points: midpoints pulled toward the average of the two face points.
+    std::unordered_map<uint64_t, int> edgePt;
+    std::vector<Vec3> added;
+    size_t base = points.size();
+    for (int f : faceIds) {
+        const auto& p = faces[f];
+        for (size_t i = 0; i < p.size(); ++i) {
+            int a = p[i], b = p[(i + 1) % p.size()];
+            uint64_t k = edgeKey(a, b);
+            if (edgePt.count(k)) continue;
+            Vec3 mid = lerp(points[a], points[b], 0.5f);
+            Vec3 pos = mid;
+            const auto& around = ef[k];
+            if (around.size() == 2 && inSel.count(around[0]) && inSel.count(around[1])) {
+                Vec3 cc = mul(add(add(points[a], points[b]), add(fp(around[0]), fp(around[1]))), 0.25f);
+                pos = lerp(mid, cc, smooth);
+            }
+            edgePt[k] = int(base + added.size());
+            added.push_back(pos);
+        }
+    }
+
+    // Old points with every face around them selected move toward their smooth position.
+    std::vector<Vec3> moved = points;
+    if (smooth > 0) {
+        std::vector<std::vector<int>> pf(points.size());
+        for (int f = 0; f < int(faces.size()); ++f)
+            for (int q : faces[f]) pf[q].push_back(f);
+        for (int v : pointsOfFaces(faceIds)) {
+            bool inside = true;
+            for (int f : pf[v]) inside &= inSel.count(f) > 0;
+            if (!inside || pf[v].size() < 3) continue;
+            // Neighbors through edges, each edge shared by exactly two faces.
+            std::unordered_set<int> nb;
+            bool closed = true;
+            for (int f : pf[v]) {
+                const auto& q = faces[f];
+                int i = indexIn(q, v), n = int(q.size());
+                for (int w : {q[(i + 1) % n], q[(i + n - 1) % n]}) {
+                    nb.insert(w);
+                    closed &= ef[edgeKey(v, w)].size() == 2;
+                }
+            }
+            if (!closed) continue;
+            float n = float(nb.size());
+            Vec3 Q{0, 0, 0}, R{0, 0, 0};
+            for (int f : pf[v]) Q = add(Q, fp(f));
+            Q = mul(Q, 1.0f / float(pf[v].size()));
+            for (int w : nb) R = add(R, lerp(points[v], points[w], 0.5f));
+            R = mul(R, 1.0f / n);
+            Vec3 cc = mul(add(add(Q, mul(R, 2)), mul(points[v], n - 3)), 1.0f / n);
+            moved[v] = lerp(points[v], cc, smooth);
+        }
+    }
+    points = moved;
+    points.insert(points.end(), added.begin(), added.end());
+
+    // Neighbors of the selection take the new edge points into their outline.
+    for (int f = 0; f < int(faces.size()); ++f) {
+        if (inSel.count(f)) continue;
+        auto& p = faces[f];
+        std::vector<int> out;
+        for (size_t i = 0; i < p.size(); ++i) {
+            out.push_back(p[i]);
+            auto it = edgePt.find(edgeKey(p[i], p[(i + 1) % p.size()]));
+            if (it != edgePt.end()) out.push_back(it->second);
+        }
+        p = out;
+    }
+
+    std::vector<int> made;
+    for (int f : faceIds) {
+        std::vector<int> p = faces[f];
+        int c = int(points.size());
+        points.push_back(fp(f));
+        size_t n = p.size();
+        for (size_t i = 0; i < n; ++i) {
+            int prev = p[(i + n - 1) % n], v = p[i], next = p[(i + 1) % n];
+            std::vector<int> q{v, edgePt[edgeKey(v, next)], c, edgePt[edgeKey(prev, v)]};
+            if (i == 0) { faces[f] = q; made.push_back(f); }
+            else { made.push_back(int(faces.size())); faces.push_back(q); }
+        }
+    }
+    return made;
+}
+
+std::vector<int> PolyMesh::splitEdges(const std::vector<std::array<int, 2>>& edges) {
+    std::unordered_map<uint64_t, int> split;
+    std::vector<int> made;
+    for (const auto& e : edges) {
+        uint64_t k = edgeKey(e[0], e[1]);
+        if (split.count(k)) continue;
+        split[k] = int(points.size());
+        made.push_back(int(points.size()));
+        points.push_back(lerp(points[e[0]], points[e[1]], 0.5f));
+    }
+    for (auto& p : faces) {
+        std::vector<int> out;
+        for (size_t i = 0; i < p.size(); ++i) {
+            out.push_back(p[i]);
+            auto it = split.find(edgeKey(p[i], p[(i + 1) % p.size()]));
+            if (it != split.end()) out.push_back(it->second);
+        }
+        p = out;
+    }
+    return made;
+}
+
+void PolyMesh::relax(const std::vector<int>& ids, float amount, int passes) {
+    amount = std::clamp(amount, 0.0f, 1.0f);
+    std::vector<std::unordered_set<int>> nb(points.size());
+    std::unordered_set<int> want(ids.begin(), ids.end());
+    for (const auto& f : faces)
+        for (size_t i = 0; i < f.size(); ++i) {
+            int a = f[i], b = f[(i + 1) % f.size()];
+            if (want.count(a)) nb[a].insert(b);
+            if (want.count(b)) nb[b].insert(a);
+        }
+    for (int pass = 0; pass < passes; ++pass) {
+        std::vector<Vec3> next = points;
+        for (int v : ids) {
+            if (nb[v].empty()) continue;
+            Vec3 avg{0, 0, 0};
+            for (int w : nb[v]) avg = add(avg, points[w]);
+            next[v] = lerp(points[v], mul(avg, 1.0f / float(nb[v].size())), amount);
+        }
+        points.swap(next);
+    }
+}
+
+void PolyMesh::flipFaces(const std::vector<int>& ids) {
+    for (int f : ids) std::reverse(faces[f].begin(), faces[f].end());
+}
+
+std::vector<int> PolyMesh::duplicateFaces(const std::vector<int>& ids) {
+    std::unordered_map<int, int> copy;
+    std::vector<int> made;
+    for (int f : ids) {
+        std::vector<int> q;
+        for (int p : faces[f]) {
+            auto [it, fresh] = copy.try_emplace(p, int(points.size()));
+            if (fresh) points.push_back(points[p]);
+            q.push_back(it->second);
+        }
+        made.push_back(int(faces.size()));
+        faces.push_back(q);
+    }
+    return made;
+}
+
+int PolyMesh::fill(const std::vector<int>& ids, const std::vector<std::array<int, 2>>& edges) {
+    std::vector<int> loop;
+    // Edges that make one chain or loop give the order directly.
+    if (!edges.empty()) {
+        std::unordered_map<int, std::vector<int>> nb;
+        for (const auto& e : edges) { nb[e[0]].push_back(e[1]); nb[e[1]].push_back(e[0]); }
+        int start = edges[0][0];
+        bool ok = true;
+        for (auto& [p, list] : nb) {
+            ok &= list.size() <= 2;
+            if (list.size() == 1) start = p;
+        }
+        if (ok) {
+            int prev = -1, at = start;
+            while (at >= 0 && loop.size() <= nb.size()) {
+                loop.push_back(at);
+                int next = -1;
+                for (int w : nb[at]) if (w != prev && w != start) { next = w; break; }
+                if (next >= 0 && std::find(loop.begin(), loop.end(), next) != loop.end()) next = -1;
+                prev = at;
+                at = next;
+            }
+            if (loop.size() != nb.size()) loop.clear();
+        }
+    }
+    if (loop.empty()) {
+        // Order the points by angle around their middle, on the plane they mostly lie in.
+        std::vector<int> pts(ids);
+        std::sort(pts.begin(), pts.end());
+        pts.erase(std::unique(pts.begin(), pts.end()), pts.end());
+        if (pts.size() < 3) return -1;
+        Vec3 c = center(pts);
+        Vec3 n{0, 0, 0};
+        for (size_t i = 0; i < pts.size(); ++i) {
+            Vec3 a = sub(points[pts[i]], c), b = sub(points[pts[(i + 1) % pts.size()]], c);
+            Vec3 x = cross(a, b);
+            if (dot(x, n) < 0) x = mul(x, -1);
+            n = add(n, x);
+        }
+        n = normalize(n);
+        Vec3 u = sub(points[pts[0]], c);
+        u = normalize(sub(u, mul(n, dot(u, n))));
+        Vec3 v = cross(n, u);
+        std::sort(pts.begin(), pts.end(), [&](int a, int b) {
+            Vec3 da = sub(points[a], c), db = sub(points[b], c);
+            return std::atan2(dot(da, v), dot(da, u)) < std::atan2(dot(db, v), dot(db, u));
+        });
+        loop = pts;
+    }
+    if (loop.size() < 3) return -1;
+    // Wind it against any face that already runs one of its edges the same way.
+    int agree = 0;
+    for (const auto& f : faces)
+        for (size_t i = 0; i < f.size(); ++i) {
+            int a = f[i], b = f[(i + 1) % f.size()];
+            for (size_t j = 0; j < loop.size(); ++j) {
+                int p = loop[j], q = loop[(j + 1) % loop.size()];
+                if (a == p && b == q) --agree;
+                if (a == q && b == p) ++agree;
+            }
+        }
+    if (agree < 0) std::reverse(loop.begin(), loop.end());
+    faces.push_back(loop);
+    return int(faces.size()) - 1;
+}
+
+namespace {
+
+// Splits edges into connected chains, each in walking order, and says whether each closes on itself.
+std::vector<std::pair<std::vector<int>, bool>> chains(const std::vector<std::array<int, 2>>& edges) {
+    std::unordered_map<int, std::vector<int>> nb;
+    for (const auto& e : edges) { nb[e[0]].push_back(e[1]); nb[e[1]].push_back(e[0]); }
+    std::unordered_set<int> used;
+    std::vector<std::pair<std::vector<int>, bool>> out;
+    auto walk = [&](int start) {
+        std::vector<int> c{start};
+        used.insert(start);
+        int at = start;
+        for (;;) {
+            int next = -1;
+            for (int w : nb[at]) if (!used.count(w)) { next = w; break; }
+            if (next < 0) break;
+            used.insert(next);
+            c.push_back(next);
+            at = next;
+        }
+        bool closed = c.size() > 2 && std::find(nb[at].begin(), nb[at].end(), start) != nb[at].end();
+        out.push_back({c, closed});
+    };
+    for (auto& [p, l] : nb) if (l.size() == 1 && !used.count(p)) walk(p);
+    for (auto& [p, l] : nb) if (!used.count(p)) walk(p);
+    return out;
+}
+
+}  // namespace
+
+std::vector<int> PolyMesh::bridge(const std::vector<std::array<int, 2>>& edges) {
+    auto cs = chains(edges);
+    if (cs.size() != 2 || cs[0].first.size() != cs[1].first.size() || cs[0].second != cs[1].second) return {};
+    std::vector<int> a = cs[0].first, b = cs[1].first;
+    bool closed = cs[0].second;
+    size_t n = a.size();
+    auto dist = [&](int p, int q) { Vec3 d = sub(points[p], points[q]); return dot(d, d); };
+    // Line b up with a: best direction, and for loops the best starting point, by the shortest total span.
+    float best = std::numeric_limits<float>::max();
+    std::vector<int> bestB = b;
+    for (int flip = 0; flip < 2; ++flip) {
+        std::vector<int> bb = b;
+        if (flip) std::reverse(bb.begin(), bb.end());
+        for (size_t shift = 0; shift < (closed ? n : 1); ++shift) {
+            float total = 0;
+            for (size_t i = 0; i < n; ++i) total += dist(a[i], bb[(i + shift) % n]);
+            if (total < best) {
+                best = total;
+                bestB.clear();
+                for (size_t i = 0; i < n; ++i) bestB.push_back(bb[(i + shift) % n]);
+            }
+        }
+    }
+    b = bestB;
+    std::vector<int> made;
+    size_t count = closed ? n : n - 1;
+    for (size_t i = 0; i < count; ++i) {
+        size_t j = (i + 1) % n;
+        made.push_back(int(faces.size()));
+        faces.push_back({a[i], a[j], b[j], b[i]});
+    }
+    // Wind the strip against the faces already on a's side.
+    int agree = 0;
+    for (size_t f = 0; f + made.size() < faces.size(); ++f) {
+        const auto& q = faces[f];
+        for (size_t i = 0; i < q.size(); ++i) {
+            int p = q[i], r = q[(i + 1) % q.size()];
+            for (size_t k = 0; k < count; ++k) {
+                int x = a[k], y = a[(k + 1) % n];
+                if (p == x && r == y) --agree;
+                if (p == y && r == x) ++agree;
+            }
+        }
+    }
+    if (agree < 0)
+        for (int f : made) std::reverse(faces[f].begin(), faces[f].end());
+    return made;
+}
+
+std::vector<std::array<int, 2>> PolyMesh::connect(const std::vector<int>& ids) {
+    std::unordered_set<int> want(ids.begin(), ids.end());
+    std::vector<std::array<int, 2>> made;
+    size_t count = faces.size();
+    for (size_t f = 0; f < count; ++f) {
+        std::vector<int> q = faces[f];
+        std::vector<int> at;
+        for (size_t i = 0; i < q.size(); ++i) if (want.count(q[i])) at.push_back(int(i));
+        if (at.size() != 2) continue;
+        int i = at[0], j = at[1], n = int(q.size());
+        if (j - i == 1 || (i == 0 && j == n - 1)) continue;  // side by side: already an edge
+        std::vector<int> first(q.begin() + i, q.begin() + j + 1);
+        std::vector<int> second(q.begin() + j, q.end());
+        second.insert(second.end(), q.begin(), q.begin() + i + 1);
+        faces[f] = first;
+        faces.push_back(second);
+        made.push_back({std::min(q[i], q[j]), std::max(q[i], q[j])});
+    }
+    return made;
+}
+
+std::vector<int> PolyMesh::linkedFaces(const std::vector<int>& ids) const {
+    std::vector<std::vector<int>> pf(points.size());
+    for (int f = 0; f < int(faces.size()); ++f)
+        for (int q : faces[f]) pf[q].push_back(f);
+    std::vector<char> seen(faces.size(), 0);
+    std::vector<int> todo(ids), out;
+    for (int f : ids) seen[f] = 1;
+    while (!todo.empty()) {
+        int f = todo.back();
+        todo.pop_back();
+        out.push_back(f);
+        for (int q : faces[f])
+            for (int g : pf[q])
+                if (!seen[g]) { seen[g] = 1; todo.push_back(g); }
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+void PolyMesh::append(const PolyMesh& o) {
+    int base = int(points.size());
+    points.insert(points.end(), o.points.begin(), o.points.end());
+    for (auto f : o.faces) {
+        for (int& p : f) p += base;
+        faces.push_back(f);
+    }
+}
+
+}  // namespace avi
