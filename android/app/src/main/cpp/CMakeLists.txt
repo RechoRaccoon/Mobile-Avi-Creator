@@ -7,11 +7,16 @@ set(CORE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../core)
 
 add_library(avicore SHARED
     jni.cpp
+    select_jni.cpp
     paint_jni.cpp
     ${CORE}/paint.cpp
     ${CORE}/camera.cpp
     ${CORE}/renderer_gles.cpp
     ${CORE}/fbx_import.cpp
+    ${CORE}/selection.cpp
+    ${CORE}/pick.cpp
+    ${CORE}/select_tool.cpp
+    ${CORE}/selection_overlay_gles.cpp
     ${CORE}/third_party/ufbx.c
     ${CORE}/mesh.cpp
     ${CORE}/builder.cpp

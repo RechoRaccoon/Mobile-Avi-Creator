@@ -71,6 +71,16 @@ void Camera::eye(float out[3]) const {
     for (int i = 0; i < 3; i++) out[i] = state.target[i] - f[i] * state.distance;
 }
 
+void Camera::ray(float x, float y, float aspect, float origin[3], float direction[3]) const {
+    float f[3], r[3], u[3];
+    basis(state, f, r, u);
+    eye(origin);
+    float t = std::tan(kFov * 0.5f);
+    float sx = (x * 2.0f - 1.0f) * t * aspect, sy = (1.0f - y * 2.0f) * t;
+    for (int i = 0; i < 3; i++) direction[i] = f[i] + r[i] * sx + u[i] * sy;
+    normalize(direction);
+}
+
 void Camera::viewProjection(float aspect, float out[16]) const {
     float f[3], r[3], u[3], e[3];
     basis(state, f, r, u);

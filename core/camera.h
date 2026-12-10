@@ -28,6 +28,8 @@ public:
     // Column-major view-projection matrix for an aspect ratio of width / height.
     void viewProjection(float aspect, float out[16]) const;
     void eye(float out[3]) const;
+    // Ray from the eye through a point of the view; x, y run 0..1 from the top left corner.
+    void ray(float x, float y, float aspect, float origin[3], float direction[3]) const;
 };
 
 }  // namespace avi
