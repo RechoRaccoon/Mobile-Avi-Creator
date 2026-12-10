@@ -9,6 +9,7 @@ add_library(avicore SHARED
     jni.cpp
     ${CORE}/camera.cpp
     ${CORE}/mesh.cpp
+    ${CORE}/builder.cpp
     ${CORE}/renderer_gles.cpp)
 target_include_directories(avicore PRIVATE ${CORE})
 target_compile_options(avicore PRIVATE -O2 -fvisibility=hidden -ffunction-sections -fdata-sections)
