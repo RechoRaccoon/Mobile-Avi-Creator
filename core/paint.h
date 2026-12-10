@@ -89,6 +89,18 @@ public:
     // Everything needs uploading again, for example after the GL context was lost.
     void markAllChanged();
 
+    // ---- exchange with Unity (.mavi files). Pixels are copies, straight-alpha RGBA8, rows as uploaded to GL.
+
+    int textureWidth(int texture) const;
+    int textureHeight(int texture) const;
+    // The composite of every visible layer.
+    std::vector<uint8_t> compositeImage(int texture) const;
+    // One layer's pixels on a texture; empty when nothing was ever painted there.
+    std::vector<uint8_t> layerImage(int layer, int texture) const;
+    // Sets every layer's visibility and replaces the layers above the bottom one, without an undo step.
+    // images[k][t] is layer k + 1 on texture t: width * height * 4 bytes, or empty.
+    void importLayers(const std::vector<bool>& visible, const std::vector<std::vector<std::vector<uint8_t>>>& images);
+
     // ---- saving: every layer of every texture, compressed. Load keeps nothing unless it matches the textures.
 
     bool save(const char* path) const;

@@ -717,6 +717,51 @@ void Painter::markAllChanged() {
     for (auto& tex : textures_) tex->changed = {0, 0, tex->width, tex->height};
 }
 
+// ------------------------------------------------------------------ exchange with Unity
+
+int Painter::textureWidth(int t) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return t >= 0 && t < int(textures_.size()) ? textures_[t]->width : 0;
+}
+
+int Painter::textureHeight(int t) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return t >= 0 && t < int(textures_.size()) ? textures_[t]->height : 0;
+}
+
+std::vector<uint8_t> Painter::compositeImage(int t) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (t < 0 || t >= int(textures_.size())) return {};
+    return textures_[t]->composite;
+}
+
+std::vector<uint8_t> Painter::layerImage(int layer, int t) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (layer < 0 || layer >= int(layers_.size()) || t < 0 || t >= int(layers_[layer]->pixels.size())) return {};
+    return layers_[layer]->pixels[t];
+}
+
+void Painter::importLayers(const std::vector<bool>& visible, const std::vector<std::vector<std::vector<uint8_t>>>& images) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (layers_.empty()) layers_.push_back(std::make_shared<Layer>());
+    layers_.resize(1);
+    for (const auto& perTexture : images) {
+        auto layer = std::make_shared<Layer>();
+        layer->pixels.resize(textures_.size());
+        for (size_t t = 0; t < textures_.size() && t < perTexture.size(); t++) {
+            size_t bytes = size_t(textures_[t]->width) * textures_[t]->height * 4;
+            if (perTexture[t].size() != bytes) continue;
+            layer->pixels[t] = perTexture[t];
+            if (layer->lastTexture < 0) layer->lastTexture = int(t);
+        }
+        layers_.push_back(std::move(layer));
+    }
+    for (size_t k = 0; k < layers_.size() && k < visible.size(); k++) layers_[k]->visible = visible[k];
+    active_ = int(layers_.size()) - 1;
+    stroke_.reset();
+    compositeAll();
+}
+
 // ------------------------------------------------------------------ saving
 
 namespace {

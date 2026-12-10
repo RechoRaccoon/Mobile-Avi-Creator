@@ -28,6 +28,8 @@ enum class Icon {
     // Builder: what a tap selects, the shapes it adds, mirror, and the hold ring's actions (BuilderIcons).
     PART_OBJECT, PART_FACE, PART_EDGE, PART_POINT, BOX, PLANE, CYLINDER, SPHERE, CONE, MIRROR,
     EXTRUDE, INSET, BEVEL, LOOP_CUT, MERGE, DELETE,
+    // Avatar: send the project back to Unity.
+    SEND,
 }
 
 /** Icons drawn as strokes on a 24 unit grid. */
@@ -115,6 +117,12 @@ object Icons {
                 path.moveTo(9.5f, 6.5f); path.lineTo(9.5f, 4f); path.lineTo(14.5f, 4f); path.lineTo(14.5f, 6.5f)
                 path.moveTo(6f, 6.5f); path.lineTo(7f, 20f); path.lineTo(17f, 20f); path.lineTo(18f, 6.5f)
                 line(10f, 10f, 10f, 16.5f); line(14f, 10f, 14f, 16.5f)
+            }
+            Icon.SEND -> {
+                // An arrow rising out of a tray.
+                line(12f, 15f, 12f, 4f)
+                path.moveTo(7.5f, 8.5f); path.lineTo(12f, 4f); path.lineTo(16.5f, 8.5f)
+                path.moveTo(4f, 14f); path.lineTo(4f, 20f); path.lineTo(20f, 20f); path.lineTo(20f, 14f)
             }
             Icon.UNDO -> arrowBack(false)
             Icon.REDO -> arrowBack(true)

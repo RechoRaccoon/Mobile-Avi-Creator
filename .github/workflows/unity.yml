@@ -1,0 +1,89 @@
+# The Unity package in unity/: compiles its editor scripts against Unity's own assemblies on every push, and on
+# main publishes the VRChat Creator Companion listing (Add to VCC page, index.json and zips) on GitHub Pages.
+# A new version is published when unity/package.json gets a new version number.
+name: Unity package
+
+on:
+  push:
+    paths: [unity/**, .github/workflows/unity.yml, .github/scripts/**]
+  pull_request:
+    paths: [unity/**, .github/workflows/unity.yml, .github/scripts/**]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    env:
+      UNITY_VERSION: 2022.3.22f1
+      UNITY_CHANGESET: 887be4894c44
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Cache Unity reference assemblies
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/unity-ref
+          key: unity-ref-${{ env.UNITY_VERSION }}-v1
+
+      - name: Download Unity reference assemblies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/unity-ref
+          base="https://download.unity3d.com/download_unity/$UNITY_CHANGESET/LinuxEditorInstaller"
+          url="$base/Unity-$UNITY_VERSION.tar.xz"
+          curl -fsIL "$url" >/dev/null || url="$base/Unity.tar.xz"
+          echo "Downloading $url"
+          curl -fsSL "$url" | tar -xJ -C ~/unity-ref --wildcards \
+            'Editor/Data/Managed/UnityEngine/*' \
+            'Editor/Data/UnityReferenceAssemblies/unity-4.8-api/*'
+          du -sh ~/unity-ref
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Compile editor scripts
+        run: |
+          export CSC=$(find "$DOTNET_ROOT" /usr/share/dotnet -path '*Roslyn/bincore/csc.dll' 2>/dev/null | sort | tail -1)
+          python3 .github/scripts/compile_check.py ~/unity-ref/Editor/Data
+
+      - name: Check .meta files
+        run: python3 .github/scripts/check_meta.py
+
+  listing:
+    needs: compile
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build VCC listing
+        env:
+          REPO: ${{ github.repository }}
+        run: python3 .github/scripts/build_listing.py site
+
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      # The artifact list can lag a moment behind the upload; deploy-pages has failed finding 0 artifacts without this.
+      - name: Wait for the artifact to become visible
+        run: sleep 30
+      - id: deploy
+        uses: actions/deploy-pages@v4

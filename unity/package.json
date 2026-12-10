@@ -1,0 +1,22 @@
+{
+  "name": "com.rechoraccoon.mobile-avi-creator",
+  "version": "0.1.0",
+  "displayName": "Mobile Avi Creator",
+  "description": "Sends an avatar to the Mobile Avi Creator phone app as a .mavi file, and brings the phone's paint and meshes back onto the avatar. Shaders, materials and VRCFury components stay in Unity untouched.",
+  "unity": "2022.3",
+  "author": {
+    "name": "RechoRaccoon",
+    "url": "https://github.com/RechoRaccoon"
+  },
+  "license": "GPL-3.0-only",
+  "keywords": [
+    "vrchat",
+    "avatar",
+    "mobile"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/RechoRaccoon/Mobile-Avi-Creator.git"
+  },
+  "vpmDependencies": {}
+}

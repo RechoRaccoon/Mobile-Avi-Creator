@@ -57,7 +57,9 @@ std::shared_ptr<Scene> loadFbx(const std::string& path, std::string* error);
 std::shared_ptr<Scene> loadBlend(const std::string& path, std::string* error);
 // Unpacks a .unitypackage into a folder as model.fbx, its textures and materials.txt, ready for loadFbx.
 bool importUnityPackage(const std::string& package, const std::string& folder, std::string* error);
-// Picks the reader by file extension: .fbx or .blend.
+// Reads the scene.bin of an unpacked .mavi file (an avatar sent from Unity) and the textures beside it.
+std::shared_ptr<Scene> loadMavi(const std::string& path, std::string* error);
+// Picks the reader by file name: .fbx, .blend, or the scene.bin of a .mavi file.
 std::shared_ptr<Scene> loadModel(const std::string& path, std::string* error);
 
 }  // namespace avi

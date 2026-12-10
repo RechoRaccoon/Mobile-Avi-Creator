@@ -872,6 +872,7 @@ std::shared_ptr<Scene> loadModel(const std::string& path, std::string* error) {
         return true;
     };
     if (endsWith(".blend")) return loadBlend(path, error);
+    if (endsWith("scene.bin")) return loadMavi(path, error);
     return loadFbx(path, error);
 }
 
