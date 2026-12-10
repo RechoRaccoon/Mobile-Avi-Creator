@@ -11,7 +11,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.rechoraccoon.avicreator"
+        applicationId = "RechoRaccoon.MobileAviCreatorAlpha"
         minSdk = 24
         targetSdk = 35
         versionCode = buildNumber
