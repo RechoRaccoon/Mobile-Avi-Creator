@@ -39,6 +39,33 @@ void Camera::orbit(float dx, float dy) {
     state.pitch = std::clamp(state.pitch + dy * kPi, -kMaxPitch, kMaxPitch);
 }
 
+void Camera::orbitAround(float dx, float dy, const float pivot[3]) {
+    turnTo(state.yaw - dx * kPi, state.pitch + dy * kPi, pivot);
+}
+
+void Camera::turnTo(float yaw, float pitch, const float pivot[3]) {
+    // Where the pivot sits in the view now: across, up and in depth from the eye.
+    float f[3], r[3], u[3], e[3];
+    basis(state, f, r, u);
+    eye(e);
+    float p[3] = {pivot[0] - e[0], pivot[1] - e[1], pivot[2] - e[2]};
+    float a = p[0] * r[0] + p[1] * r[1] + p[2] * r[2];
+    float b = p[0] * u[0] + p[1] * u[1] + p[2] * u[2];
+    float c = p[0] * f[0] + p[1] * f[1] + p[2] * f[2];
+    state.yaw = yaw;
+    state.pitch = std::clamp(pitch, -kMaxPitch, kMaxPitch);
+    if (!(c > state.distance * 1e-3f)) return;  // the pivot is behind the eye: turn around the target instead
+    // Turn the whole view rigidly around the pivot: it keeps its place on screen. The target moves to the pivot's
+    // depth, so zooming and panning afterwards are measured at the model too.
+    float f2[3], r2[3], u2[3];
+    basis(state, f2, r2, u2);
+    for (int i = 0; i < 3; i++) {
+        float eye2 = pivot[i] - (a * r2[i] + b * u2[i] + c * f2[i]);
+        state.target[i] = eye2 + f2[i] * c;
+    }
+    state.distance = c;
+}
+
 void Camera::zoom(float scale) {
     if (scale <= 0.0f) return;
     state.distance = std::clamp(state.distance / scale, 0.01f, 5000.0f);
@@ -96,6 +123,9 @@ void Camera::viewProjection(float aspect, float out[16]) const {
         1.0f,
     };
 
+    // Sideways, the picture the user sees is as wide as the surface is tall.
+    bool side = roll == 90 || roll == 270;
+    if (side) aspect = 1.0f / aspect;
     float n = state.distance * 0.01f, fa = state.distance * 100.0f;
     float t = 1.0f / std::tan(kFov * 0.5f);
     float proj[16] = {
@@ -111,6 +141,15 @@ void Camera::viewProjection(float aspect, float out[16]) const {
             for (int k = 0; k < 4; k++) s += proj[k * 4 + rr] * view[c * 4 + k];
             out[c * 4 + rr] = s;
         }
+
+    // Turn the picture on the surface: rows x and y of clip space trade places.
+    if (roll == 0) return;
+    for (int c = 0; c < 4; c++) {
+        float x = out[c * 4], y = out[c * 4 + 1];
+        if (roll == 90) { out[c * 4] = -y; out[c * 4 + 1] = x; }
+        else if (roll == 270) { out[c * 4] = y; out[c * 4 + 1] = -x; }
+        else { out[c * 4] = -x; out[c * 4 + 1] = -y; }
+    }
 }
 
 }  // namespace avi

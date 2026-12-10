@@ -23,6 +23,8 @@ AVI_JNI(void, draw)(JNIEnv*, jclass) { gRenderer.draw(); }
 AVI_JNI(void, orbit)(JNIEnv*, jclass, jfloat dx, jfloat dy) { gRenderer.orbit(dx, dy); }
 AVI_JNI(void, zoom)(JNIEnv*, jclass, jfloat s) { gRenderer.zoom(s); }
 AVI_JNI(void, pan)(JNIEnv*, jclass, jfloat dx, jfloat dy) { gRenderer.pan(dx, dy); }
+AVI_JNI(void, orbitTo)(JNIEnv*, jclass, jfloat yaw, jfloat pitch) { gRenderer.orbitTo(yaw, pitch); }
+AVI_JNI(void, setRoll)(JNIEnv*, jclass, jint degrees) { gRenderer.setRoll(degrees); }
 AVI_JNI(void, zoomAt)(JNIEnv*, jclass, jfloat s, jfloat x, jfloat y) { gRenderer.zoomAt(s, x, y); }
 
 // Reads an FBX or .blend into the viewport. Slow for big files: call off the UI thread.

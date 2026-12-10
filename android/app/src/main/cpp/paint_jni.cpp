@@ -214,7 +214,8 @@ static avi::PaintView currentView(int width, int height) {
     cam.eye(view.eye);
     view.width = width;
     view.height = height;
-    view.pixelAngle = 2.0f * std::tan(avi::Camera::kFov * 0.5f) / float(std::max(height, 1));
+    // Per pixel of the view as the user sees it, which is turned sideways when the phone is.
+    view.pixelAngle = 2.0f * std::tan(avi::Camera::kFov * 0.5f) / float(std::max(avi::renderer().uprightHeight(), 1));
     return view;
 }
 

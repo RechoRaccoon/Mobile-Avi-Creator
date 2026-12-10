@@ -14,6 +14,8 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.zip.ZipEntry
@@ -35,7 +37,6 @@ class MainActivity : Activity(), Hud.Host {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         state = AppState(filesDir).also { it.load() }
-        state.camera?.let { Core.setCamera(it) }
 
         viewport = Viewport(this, state)
         hud = Hud(this, state, this)
@@ -59,13 +60,14 @@ class MainActivity : Activity(), Hud.Host {
             insets
         }
 
-        // Reopen the last project where the camera was left; with none, start on the project grid.
+        // Reopen the last project as it was saved; with none, start on the project grid. A project saved before
+        // views were kept per project takes the camera the app kept for it.
         val last = state.project?.let { state.project(it) }
         if (last == null) {
             state.project = null
             hud.setMenu(true)
         } else {
-            load(last, frame = state.camera == null, thumbnail = false)
+            load(last, fallbackCamera = state.camera, thumbnail = false)
         }
     }
 
@@ -94,14 +96,24 @@ class MainActivity : Activity(), Hud.Host {
         Core.selectSetTool(overlayFor(state.tool))
     }
 
-    /** Loads a project's model off the UI thread. A model that will not load sends the user back to the grid. */
-    private fun load(project: Project, frame: Boolean, thumbnail: Boolean, onFail: () -> Unit = {}) {
+    /**
+     * Loads a project's model off the UI thread, with everything its last save kept: the camera, what is selected
+     * and hidden, the paint and the Builder's meshes. With no saved camera it takes fallbackCamera, or frames the
+     * whole model. A model that will not load sends the user back to the grid.
+     */
+    private fun load(project: Project, fallbackCamera: FloatArray? = null, thumbnail: Boolean, onFail: () -> Unit = {}) {
         Core.clearModel()
         BuilderCore.load(runCatching { builderFile(project).readText() }.getOrDefault(""))
+        val view = runCatching { JSONObject(viewFile(project).readText()) }.getOrNull()
+        val camera = view?.optJSONArray("camera")?.let { a ->
+            if (a.length() == 6) FloatArray(6) { a.getDouble(it).toFloat() } else null
+        } ?: fallbackCamera
+        val selection = view?.optString("selection").orEmpty()
         viewport.requestRender()
         io.execute {
             val ok = Core.loadModel(project.model.path)
-            if (ok && frame) Core.frameModel()
+            if (ok) { if (camera != null) Core.setCamera(camera) else Core.frameModel() }
+            if (ok && selection.isNotEmpty()) Core.selectionLoad(selection)
             // A project from Unity starts with the layers Unity sent, until it has its own save.
             if (ok && !Core.paintLoad(project.paint.path) && project.fromUnity) Core.paintImportLayers(project.dir.path)
             main.post {
@@ -227,9 +239,17 @@ class MainActivity : Activity(), Hud.Host {
     override fun onResume() {
         super.onResume()
         viewport.onResume()
+        // The app stays in portrait; held sideways, the model view and the icons turn instead of the buttons moving.
+        Upright.start(this) {
+            viewport.requestRender()
+            hud.invalidate()
+            paint.invalidate()
+            builder.layer.invalidate()
+        }
     }
 
     override fun onPause() {
+        Upright.stop()
         viewport.onPause()
         super.onPause()
     }
@@ -314,14 +334,25 @@ class MainActivity : Activity(), Hud.Host {
     /** Meshes made with the Builder, kept beside the project's model. */
     private fun builderFile(project: Project) = File(project.dir, "builder.txt")
 
+    /** The project's camera, and what is selected and hidden on its model. */
+    private fun viewFile(project: Project) = File(project.dir, "view.json")
+
+    /** Keeps everything about the open project: paint, Builder meshes, camera, selection and hidden meshes. */
     private fun saveAll(): Boolean {
-        state.camera = Core.getCamera()
+        val camera = Core.getCamera()
+        state.camera = camera
         state.project?.let { id ->
             state.project(id)?.let { p ->
                 saveThumbnail(p)
                 io.execute { Core.paintSave(p.paint.path) }
                 val text = BuilderCore.save()
                 io.execute { writeText(text, builderFile(p)) }
+                val view = JSONObject()
+                    .put("version", 1)
+                    .put("camera", JSONArray().apply { camera.forEach { put(it.toDouble()) } })
+                    .put("selection", Core.selectionSave())
+                    .toString(2)
+                io.execute { writeText(view, viewFile(p)) }
             }
         }
         return state.save()
@@ -332,7 +363,7 @@ class MainActivity : Activity(), Hud.Host {
     override fun onOpenProject(project: Project) {
         state.project = project.id
         hud.setMenu(false)
-        load(project, frame = true, thumbnail = false)
+        load(project, thumbnail = false)
     }
 
     override fun onCreateProject() {
@@ -371,7 +402,7 @@ class MainActivity : Activity(), Hud.Host {
                 state.project = project.id
                 hud.setMenu(false)
                 // Creating a project is its first save, so its tile gets a cover straight away.
-                load(project, frame = true, thumbnail = true, onFail = { state.deleteProject(project) })
+                load(project, thumbnail = true, onFail = { state.deleteProject(project) })
             }
         }
     }

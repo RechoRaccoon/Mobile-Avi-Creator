@@ -99,6 +99,11 @@ void Selection::restore(const State& state) {
     version_++;
 }
 
+Selection::State Selection::state() const {
+    std::lock_guard<std::recursive_mutex> l(mutex_);
+    return state_;
+}
+
 void Selection::beginGroup() {
     std::lock_guard<std::recursive_mutex> l(mutex_);
     if (group_++ == 0) groupBefore_ = state_;

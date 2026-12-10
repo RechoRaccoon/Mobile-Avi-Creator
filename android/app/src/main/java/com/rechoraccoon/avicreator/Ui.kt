@@ -44,8 +44,15 @@ object Icons {
     }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
+    /** Draws an icon in its box, turned to stay upright however the phone is held (see [Upright]). */
     fun draw(c: Canvas, icon: Icon, box: RectF, color: Int) {
-        if (BuilderIcons.draw(c, icon, box, color)) return
+        c.save()
+        Upright.turn(c, box.centerX(), box.centerY())
+        if (!BuilderIcons.draw(c, icon, box, color)) drawPlain(c, icon, box, color)
+        c.restore()
+    }
+
+    private fun drawPlain(c: Canvas, icon: Icon, box: RectF, color: Int) {
         val s = box.width() * 0.5f / 24f  // the icon fills half of its button
         c.save()
         c.translate(box.centerX() - 12f * s, box.centerY() - 12f * s)
