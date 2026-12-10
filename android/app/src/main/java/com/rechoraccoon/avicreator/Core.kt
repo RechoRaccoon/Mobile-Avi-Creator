@@ -20,4 +20,29 @@ object Core {
     /** [yaw, pitch, distance, targetX, targetY, targetZ] */
     @JvmStatic external fun getCamera(): FloatArray
     @JvmStatic external fun setCamera(camera: FloatArray)
+
+    // Select and Polygon tools. kind: SELECT_MESHES or SELECT_POLYGONS; x, y from 0 to 1, top left first.
+    const val SELECT_NONE = 0
+    const val SELECT_MESHES = 1
+    const val SELECT_POLYGONS = 2
+    const val PRESS_REPLACE = 0
+    const val PRESS_TOGGLE = 1
+
+    /** Which selection the overlay shows: the selecting tool that is out, or SELECT_NONE. */
+    @JvmStatic external fun selectSetTool(kind: Int)
+    /** Starts a press. False when a toggling press found nothing under it. */
+    @JvmStatic external fun selectPress(kind: Int, how: Int, x: Float, y: Float): Boolean
+    @JvmStatic external fun selectDrag(x: Float, y: Float)
+    @JvmStatic external fun selectRelease()
+    @JvmStatic external fun selectHover(kind: Int, x: Float, y: Float)
+    @JvmStatic external fun selectClearHover()
+    /** L / Shift+L: select or deselect the part under the point. */
+    @JvmStatic external fun selectLinked(kind: Int, select: Boolean, x: Float, y: Float)
+    @JvmStatic external fun hideSelectedMeshes()
+    @JvmStatic external fun unhideAllMeshes()
+    @JvmStatic external fun anyMeshSelected(): Boolean
+    @JvmStatic external fun anyMeshHidden(): Boolean
+    /** Selection history; false when there was nothing to undo / redo. */
+    @JvmStatic external fun selectUndo(): Boolean
+    @JvmStatic external fun selectRedo(): Boolean
 }

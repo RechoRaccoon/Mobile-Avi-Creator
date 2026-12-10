@@ -37,6 +37,8 @@ class MainActivity : Activity(), Hud.Host {
         root.addView(hud)
         setContentView(root)
 
+        setUpSelection()
+
         goFullscreen()
         hud.setOnApplyWindowInsetsListener { v, insets ->
             readInsets(insets)
@@ -52,6 +54,31 @@ class MainActivity : Activity(), Hud.Host {
         } else {
             load(last, frame = state.camera == null, thumbnail = false)
         }
+    }
+
+    /**
+     * Select tool: picks whole meshes, and its button hides the selected ones (hold to show every mesh again).
+     * Polygon tool: picks connected parts, which also keep painting inside them.
+     */
+    private fun setUpSelection() {
+        Input.register(Tool.SELECT, SelectInput(Core.SELECT_MESHES, viewport))
+        Input.register(Tool.POLYGON, SelectInput(Core.SELECT_POLYGONS, viewport))
+        hud.setToolButtons(Tool.SELECT, listOf(ToolButton(
+            Icon.HIDE,
+            onTap = { Core.hideSelectedMeshes(); viewport.requestRender() },
+            onHold = { Core.unhideAllMeshes(); viewport.requestRender() },
+        )))
+        SelectInput.onChanged = { hud.invalidate() }
+        fun overlayFor(tool: Tool) = when (tool) {
+            Tool.SELECT -> Core.SELECT_MESHES
+            Tool.POLYGON, Tool.PAINT -> Core.SELECT_POLYGONS  // painting shows the area it is held to, as in Avi Tools
+            else -> Core.SELECT_NONE
+        }
+        state.onToolChanged = { tool ->
+            Core.selectSetTool(overlayFor(tool))
+            viewport.requestRender()
+        }
+        Core.selectSetTool(overlayFor(state.tool))
     }
 
     /** Loads a project's model off the UI thread. A model that will not load sends the user back to the grid. */
@@ -142,9 +169,13 @@ class MainActivity : Activity(), Hud.Host {
 
     // ------------------------------------------------------------------ Hud.Host
 
-    override fun onUndo() = Unit  // nothing is undoable until editing tools exist
+    override fun onUndo() {
+        if (Core.selectUndo()) { viewport.requestRender(); hud.invalidate() }
+    }
 
-    override fun onRedo() = Unit
+    override fun onRedo() {
+        if (Core.selectRedo()) { viewport.requestRender(); hud.invalidate() }
+    }
 
     private fun saveAll(): Boolean {
         state.camera = Core.getCamera()

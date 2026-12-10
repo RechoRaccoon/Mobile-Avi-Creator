@@ -176,15 +176,14 @@ AVI_JNI(void, selectSetTool)(JNIEnv*, jclass, jint kind) {
     s.kind = kind;
 }
 
-// how: 0 replace (click), 1 toggle (Shift+click), 2 tap. x, y from 0 to 1, top left first.
+// how: 0 replace (tap, click), 1 toggle (press and hold, Shift+click). x, y from 0 to 1, top left first.
 AVI_JNI(jboolean, selectPress)(JNIEnv*, jclass, jint kind, jint how, jfloat x, jfloat y) {
     Service& s = service();
     std::lock_guard<std::mutex> l(s.mutex);
     sync(s);
     float o[3], d[3];
     if (!s.scene || !ray(x, y, o, d)) return JNI_FALSE;
-    auto press = how == 1 ? avi::SelectTool::Press::Toggle : how == 2 ? avi::SelectTool::Press::Tap
-                                                                       : avi::SelectTool::Press::Replace;
+    auto press = how == 1 ? avi::SelectTool::Press::Toggle : avi::SelectTool::Press::Replace;
     return s.tool.press(s.geometry, s.selection, kindOf(kind), press, o, d) ? JNI_TRUE : JNI_FALSE;
 }
 

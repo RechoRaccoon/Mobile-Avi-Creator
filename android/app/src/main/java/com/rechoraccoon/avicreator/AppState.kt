@@ -17,6 +17,13 @@ class Project(val id: String, val name: String, val dir: File) {
 /** Everything the save button keeps, written to disk in one piece so a save is never half done. */
 class AppState(private val dir: File) {
     var tool = Tool.SELECT
+        set(value) {
+            if (field == value) return
+            field = value
+            onToolChanged?.invoke(value)
+        }
+    /** Runs whenever the selected tool changes, from the dock, a key or a load. */
+    var onToolChanged: ((Tool) -> Unit)? = null
     var project: String? = null
     var camera: FloatArray? = null
 

@@ -1,9 +1,8 @@
 // Pointer and key handling of the Select tool (whole meshes) and the Polygon tool (connected parts), shared by
 // touch, mouse and keyboard. Mirrors Avi Tools' polygon tool:
-//  - A replacing press (mouse click) selects only what is under it; dragging on adds what it crosses. On empty space
+//  - A replacing press (tap, click) selects only what is under it; dragging on adds what it crosses. On empty space
 //    it deselects everything.
-//  - A tap on touch adds what is under it or takes it away, and on empty space deselects everything.
-//  - A toggling press (Shift+click) adds what is under it, or takes it away when it is already
+//  - A toggling press (press and hold, Shift+click) adds what is under it, or takes it away when it is already
 //    selected, and dragging on does the same to what it crosses.
 #pragma once
 
@@ -20,7 +19,7 @@ enum class SelectKind { Meshes, Polygons };
 
 class SelectTool {
 public:
-    enum class Press { Replace, Toggle, Tap };
+    enum class Press { Replace, Toggle };
 
     // Returns false when nothing was under a toggling press, so the gesture can go to the camera instead.
     bool press(const std::vector<MeshGeometry>& meshes, Selection& sel, SelectKind kind, Press how,
