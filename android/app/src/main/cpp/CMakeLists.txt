@@ -17,7 +17,11 @@ add_library(avicore SHARED
     ${CORE}/pick.cpp
     ${CORE}/select_tool.cpp
     ${CORE}/selection_overlay_gles.cpp
-    ${CORE}/third_party/ufbx.c)
+    ${CORE}/third_party/ufbx.c
+    ${CORE}/mesh.cpp
+    ${CORE}/builder.cpp
+    ${CORE}/builder_gles.cpp
+    builder_jni.cpp)
 target_include_directories(avicore PRIVATE ${CORE})
 set_source_files_properties(${CORE}/third_party/ufbx.c PROPERTIES COMPILE_OPTIONS "-w")
 target_compile_options(avicore PRIVATE -O2 -fvisibility=hidden -ffunction-sections -fdata-sections)
