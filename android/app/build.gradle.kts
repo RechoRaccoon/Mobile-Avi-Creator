@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -20,7 +22,7 @@ android {
     }
 
     // The alpha key lives in the repo, so every build is signed the same way and installs over the last one.
-    val alpha = java.util.Properties().apply {
+    val alpha = Properties().apply {
         rootProject.file("signing/alpha.properties").inputStream().use { load(it) }
     }
     signingConfigs {
