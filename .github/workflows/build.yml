@@ -1,5 +1,5 @@
-# Builds the Android app on every push to main and publishes it as a release with the APK attached.
-name: Build and release
+# Builds the Android app on every push to main and keeps the APK as an artifact of the Actions run.
+name: Build
 
 on:
   push:
@@ -7,10 +7,10 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release
+  group: build
   cancel-in-progress: false
 
 jobs:
@@ -28,7 +28,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v5
 
-      # With these secrets set, every release is signed with the same key, so each one installs over the last.
+      # With these secrets set, every build is signed with the same key, so each one installs over the last.
       - name: Signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
@@ -52,14 +52,11 @@ jobs:
         working-directory: android
         run: ./gradlew --no-daemon assembleRelease
 
-      - name: Publish release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          VERSION="0.1.$BUILD_NUMBER"
-          APK="MobileAviCreator-$VERSION.apk"
-          cp android/app/build/outputs/apk/release/app-release.apk "$APK"
-          gh release create "v$VERSION" "$APK" \
-            --title "Mobile Avi Creator $VERSION" \
-            --target "$GITHUB_SHA" \
-            --notes "$(git log -1 --pretty=%s)"
+      - name: Name the APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk "MobileAviCreator-0.1.$BUILD_NUMBER.apk"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: MobileAviCreator-0.1.${{ github.run_number }}
+          path: MobileAviCreator-0.1.${{ github.run_number }}.apk
+          if-no-files-found: error
