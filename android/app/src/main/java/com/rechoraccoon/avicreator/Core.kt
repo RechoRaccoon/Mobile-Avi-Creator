@@ -27,8 +27,15 @@ object Core {
 
     // ---- painting (UI thread unless noted)
 
-    /** Starts a stroke at a viewport point. False when the point misses the model. */
-    @JvmStatic external fun paintBegin(x: Float, y: Float, width: Int, height: Int, argb: Int, radiusPx: Float): Boolean
+    /**
+     * Starts a stroke at a viewport point. False when the point misses the model. size is the brush diameter on the
+     * model, as a fraction of the model's size, so paint is the same size on the model at any zoom.
+     */
+    @JvmStatic external fun paintBegin(x: Float, y: Float, width: Int, height: Int, argb: Int, size: Float): Boolean
+    /** The brush lying on the surface under a viewport point, as x, y pairs of a ring; null off the model. */
+    @JvmStatic external fun paintCursor(x: Float, y: Float, width: Int, height: Int, size: Float): FloatArray?
+    /** The brush diameter in pixels at the middle of the model, with the camera as it is now. */
+    @JvmStatic external fun paintBrushPixels(height: Int, size: Float): Float
     @JvmStatic external fun paintMove(x: Float, y: Float)
     @JvmStatic external fun paintEnd()
     /** Takes the stroke in progress back. */

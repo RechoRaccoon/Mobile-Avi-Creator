@@ -30,7 +30,9 @@ import android.widget.FrameLayout
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -70,11 +72,11 @@ class PaintTool(
             invalidate()
         }
 
-    /** Brush diameter on screen, in dp. */
-    private var size = prefs.getFloat("size", 24f).coerceIn(MIN_SIZE, MAX_SIZE)
+    /** Brush diameter on the model, as a fraction of the model's size: zoom doesn't change what it paints. */
+    private var size = prefs.getFloat("modelSize", DEFAULT_SIZE).coerceIn(MIN_SIZE, MAX_SIZE)
         set(v) {
             field = v.coerceIn(MIN_SIZE, MAX_SIZE)
-            prefs.edit().putFloat("size", field).apply()
+            prefs.edit().putFloat("modelSize", field).apply()
             invalidate()
         }
 
@@ -283,7 +285,7 @@ class PaintTool(
     private var sizePreview = false
 
     override fun onDraw(c: Canvas) {
-        cursor?.let { (x, y) -> if (popup == null) brushCircle(c, x, y) }
+        cursor?.let { (x, y) -> if (popup == null) brushOnModel(c, x, y) }
         when (popup) {
             Popup.COLOR -> popupRect(Popup.COLOR)?.let { drawColor(c, it) }
             Popup.LAYERS -> popupRect(Popup.LAYERS)?.let { drawLayers(c, it) }
@@ -291,15 +293,32 @@ class PaintTool(
         }
     }
 
-    /** The brush outline, white with a black edge so it shows on any color. */
+    private val brushRing = Path()
+
+    /** The brush lying on the surface under the pointer, at its real size there, like a decal. Nothing off the model. */
+    private fun brushOnModel(c: Canvas, x: Float, y: Float) {
+        val pts = Core.paintCursor(x, y, viewport.width, viewport.height, size) ?: return
+        brushRing.rewind()
+        brushRing.moveTo(pts[0], pts[1])
+        for (i in 2 until pts.size step 2) brushRing.lineTo(pts[i], pts[i + 1])
+        brushRing.close()
+        outlined(c) { c.drawPath(brushRing, line) }
+    }
+
+    /** The brush as a flat circle, as big as it looks at the middle of the model. */
     private fun brushCircle(c: Canvas, x: Float, y: Float) {
-        val r = dp(size) / 2f
+        val r = max(Core.paintBrushPixels(viewport.height, size) / 2f, dp(1f))
+        outlined(c) { c.drawCircle(x, y, r, line) }
+    }
+
+    /** White with a black edge, so it shows on any color. */
+    private inline fun outlined(c: Canvas, draw: () -> Unit) {
         line.strokeWidth = dp(3f)
         line.color = Ui.BLACK
-        c.drawCircle(x, y, r, line)
+        draw()
         line.strokeWidth = dp(1.25f)
         line.color = Ui.WHITE
-        c.drawCircle(x, y, r, line)
+        draw()
     }
 
     private fun panel(c: Canvas, r: RectF) {
@@ -794,8 +813,7 @@ class PaintTool(
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE && e.buttonState and MotionEvent.BUTTON_PRIMARY == 0) return false
-                if (e.getToolType(0) != MotionEvent.TOOL_TYPE_MOUSE) cursor = null
-                stroking = Core.paintBegin(e.x, e.y, viewport.width, viewport.height, color, dp(size) / 2f)
+                stroking = Core.paintBegin(e.x, e.y, viewport.width, viewport.height, color, size)
                 strokeStart = e.eventTime
                 if (stroking) movedCursor(e)
                 return stroking
@@ -814,6 +832,7 @@ class PaintTool(
                 stroking = false
                 remember(color)
                 movedCursor(e)
+                if (e.getToolType(0) != MotionEvent.TOOL_TYPE_MOUSE) { cursor = null; invalidate() }
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
@@ -821,14 +840,17 @@ class PaintTool(
                 // A second finger right after the first means pinch or pan, not paint: take the dab back.
                 if (e.eventTime - strokeStart < UNDO_DAB_MS) Core.paintCancel() else { Core.paintEnd(); remember(color) }
                 stroking = false
+                if (e.getToolType(0) != MotionEvent.TOOL_TYPE_MOUSE) { cursor = null; invalidate() }
                 return true
             }
         }
         return stroking
     }
 
+    /** The brush ring follows a mouse, and a finger while it paints, since the ring can reach past the fingertip. */
     private fun movedCursor(e: MotionEvent) {
-        if (e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) { cursor = e.x to e.y; invalidate() }
+        cursor = e.x to e.y
+        invalidate()
     }
 
     override fun onHover(x: Float, y: Float) {
@@ -855,8 +877,10 @@ class PaintTool(
     }
 
     private companion object {
-        const val MIN_SIZE = 2f
-        const val MAX_SIZE = 120f
+        // Brush diameter as a fraction of the model's longest side: about 3 mm to 40 cm on a 1.5 m avatar.
+        const val MIN_SIZE = 0.002f
+        const val MAX_SIZE = 0.25f
+        const val DEFAULT_SIZE = 0.02f
         const val RECENT = 8
         const val LONG_PRESS_MS = 350L
         const val UNDO_DAB_MS = 250L
@@ -876,7 +900,8 @@ class PaintTool(
         // Layer previews, dp.
         const val THUMB = 36f
 
-        fun sizeToSlider(s: Float) = sqrt(((s - MIN_SIZE) / (MAX_SIZE - MIN_SIZE)).coerceIn(0f, 1f))
-        fun sliderToSize(t: Float) = MIN_SIZE + (MAX_SIZE - MIN_SIZE) * t * t
+        // Even steps in proportion, so small brushes get as much of the slider as big ones.
+        fun sizeToSlider(s: Float) = (ln(s / MIN_SIZE) / ln(MAX_SIZE / MIN_SIZE)).coerceIn(0f, 1f)
+        fun sliderToSize(t: Float) = MIN_SIZE * exp(ln(MAX_SIZE / MIN_SIZE) * t)
     }
 }
