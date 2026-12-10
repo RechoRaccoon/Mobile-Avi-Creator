@@ -365,20 +365,22 @@ bool Painter::inStroke() const {
     return stroke_ != nullptr;
 }
 
-bool Painter::hitTest(float x, float y, float out[3]) const {
-    const Stroke& s = *stroke_;
-    float nx = 2.0f * x / s.view.width - 1.0f, ny = 1.0f - 2.0f * y / s.view.height;
+// The nearest surface under a screen point, both faces. normal is the hit triangle's, facing the eye.
+static bool rayHit(const std::vector<PaintSurface>& surfaces, const float inverse[16], int width, int height,
+                   float x, float y, float out[3], float normal[3]) {
+    float nx = 2.0f * x / width - 1.0f, ny = 1.0f - 2.0f * y / height;
     float n[4], f[4];
     const float pn[4] = {nx, ny, -1, 1}, pf[4] = {nx, ny, 1, 1};
     for (int r = 0; r < 4; r++) {
         n[r] = f[r] = 0;
-        for (int k = 0; k < 4; k++) { n[r] += s.inverse[k * 4 + r] * pn[k]; f[r] += s.inverse[k * 4 + r] * pf[k]; }
+        for (int k = 0; k < 4; k++) { n[r] += inverse[k * 4 + r] * pn[k]; f[r] += inverse[k * 4 + r] * pf[k]; }
     }
     if (n[3] == 0 || f[3] == 0) return false;
     V3 o{n[0] / n[3], n[1] / n[3], n[2] / n[3]};
     V3 d = sub(V3{f[0] / f[3], f[1] / f[3], f[2] / f[3]}, o);
     float best = 1e30f;
-    for (const PaintSurface& surf : s.surfaces) {
+    V3 bestN{0, 0, 1};
+    for (const PaintSurface& surf : surfaces) {
         for (uint32_t t = 0; t < surf.triangleCount; t++) {
             const uint32_t* i = surf.indices + t * 3;
             V3 p0 = v3(surf.positions + i[0] * 3), p1 = v3(surf.positions + i[1] * 3), p2 = v3(surf.positions + i[2] * 3);
@@ -395,17 +397,35 @@ bool Painter::hitTest(float x, float y, float out[3]) const {
             float v = dot(d, q) * inv;
             if (v < 0 || u + v > 1) continue;
             float hit = dot(e2, q) * inv;
-            if (hit > 0 && hit < best) best = hit;
+            if (hit > 0 && hit < best) { best = hit; bestN = cross(e1, e2); }
         }
     }
     if (best >= 1e30f) return false;
     V3 p = add(o, mul(d, best));
     out[0] = p.x; out[1] = p.y; out[2] = p.z;
+    if (normal) {
+        float l = len(bestN);
+        V3 nn = l > 0 ? mul(bestN, 1.0f / l) : V3{0, 0, 1};
+        if (dot(nn, d) > 0) nn = mul(nn, -1.0f);
+        normal[0] = nn.x; normal[1] = nn.y; normal[2] = nn.z;
+    }
     return true;
 }
 
+bool Painter::hitTest(float x, float y, float out[3]) const {
+    const Stroke& s = *stroke_;
+    return rayHit(s.surfaces, s.inverse, s.view.width, s.view.height, x, y, out, nullptr);
+}
+
+bool pickSurface(const std::vector<PaintSurface>& surfaces, const PaintView& view, float x, float y,
+                 float point[3], float normal[3]) {
+    float inverse[16];
+    if (view.width <= 0 || view.height <= 0 || !invert(view.viewProjection, inverse)) return false;
+    return rayHit(surfaces, inverse, view.width, view.height, x, y, point, normal);
+}
+
 bool Painter::beginStroke(const std::vector<PaintSurface>& surfaces, const PaintView& view, float x, float y,
-                          uint32_t rgba, float radiusPx) {
+                          uint32_t rgba, float radius) {
     std::lock_guard<std::mutex> lock(mutex_);
     stroke_.reset();
     if (textures_.empty() || layers_.empty() || view.width <= 0 || view.height <= 0) return false;
@@ -417,15 +437,17 @@ bool Painter::beginStroke(const std::vector<PaintSurface>& surfaces, const Paint
             s->surfaces.push_back(surf);
     s->color[0] = uint8_t(rgba >> 24); s->color[1] = uint8_t(rgba >> 16);
     s->color[2] = uint8_t(rgba >> 8); s->color[3] = uint8_t(rgba);
-    s->radiusPx = std::max(radiusPx, 0.5f);
+    s->radius = radius;
     s->layer = layers_[std::clamp(active_, 0, int(layers_.size()) - 1)];
     stroke_ = std::move(s);
     Stroke& st = *stroke_;
 
     float hit[3];
-    if (!hitTest(x, y, hit)) { stroke_.reset(); return false; }
+    if (!hitTest(x, y, hit) || !(radius > 0)) { stroke_.reset(); return false; }
     V3 h = v3(hit);
-    st.radius = st.radiusPx * view.pixelAngle * len(sub(h, v3(view.eye)));
+    // The brush is a fixed size on the model. On screen it is as big as it looks where the stroke starts; strokeTo
+    // steps by that, so it stays solid however far the camera is.
+    st.radiusPx = std::max(radius / std::max(view.pixelAngle * len(sub(h, v3(view.eye))), 1e-9f), 1.0f);
 
     // What the camera sees, so paint stays on the surface under the finger and not on what is behind it.
     float scale = std::min(1.0f, float(kDepthMax) / float(std::max(view.width, view.height)));

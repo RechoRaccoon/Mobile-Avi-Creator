@@ -3,6 +3,7 @@
 #include <GLES3/gl3.h>
 #include <jni.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -176,14 +177,36 @@ std::vector<avi::PaintSurface> surfaces() {
     return out;
 }
 
+// Every visible paintable part, without the selection, for finding the surface under the cursor.
+const std::vector<avi::PaintSurface>& cursorSurfaces() {
+    static std::vector<avi::PaintSurface> out;
+    out.clear();
+    PaintScene& ps = paintScene();
+    std::lock_guard<std::mutex> lock(ps.mutex);
+    if (!ps.scene) return out;
+    const avi::Scene& s = *ps.scene;
+    for (size_t i = 0; i < s.meshes.size(); i++) {
+        const avi::Mesh& m = s.meshes[i];
+        if (!m.visible || ps.uvs[i].empty()) continue;
+        avi::PaintSurface surf;
+        surf.positions = m.positions.data();
+        surf.uvs = ps.uvs[i].data();
+        surf.indices = m.indices.data();
+        surf.vertexCount = uint32_t(m.vertexCount());
+        surf.triangleCount = uint32_t(m.triangleCount());
+        out.push_back(surf);
+    }
+    return out;
+}
+
 }  // namespace
 
 #define AVI_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_rechoraccoon_avicreator_Core_##name
 
 // ---- strokes. UI thread.
 
-AVI_JNI(jboolean, paintBegin)(JNIEnv*, jclass, jfloat x, jfloat y, jint width, jint height, jint argb, jfloat radiusPx) {
-    if (!prepare() || width <= 0 || height <= 0) return JNI_FALSE;
+// The camera as it is now.
+static avi::PaintView currentView(int width, int height) {
     avi::PaintView view;
     avi::renderer().viewProjection(view.viewProjection);
     avi::Camera cam;
@@ -191,10 +214,69 @@ AVI_JNI(jboolean, paintBegin)(JNIEnv*, jclass, jfloat x, jfloat y, jint width, j
     cam.eye(view.eye);
     view.width = width;
     view.height = height;
-    view.pixelAngle = 2.0f * std::tan(avi::Camera::kFov * 0.5f) / float(height);
+    view.pixelAngle = 2.0f * std::tan(avi::Camera::kFov * 0.5f) / float(std::max(height, 1));
+    return view;
+}
+
+// The model's longest side. Brush sizes are a fraction of it, so any model scale (meters, centimeters) feels the same.
+static float modelSize() {
+    PaintScene& ps = paintScene();
+    std::lock_guard<std::mutex> lock(ps.mutex);
+    if (!ps.scene) return 1.0f;
+    float m = 0.0f;
+    for (int k = 0; k < 3; k++) m = std::max(m, ps.scene->boundsMax[k] - ps.scene->boundsMin[k]);
+    return std::isfinite(m) && m > 0.0f ? m : 1.0f;
+}
+
+// ---- strokes. UI thread. size is the brush diameter as a fraction of the model's size.
+
+AVI_JNI(jboolean, paintBegin)(JNIEnv*, jclass, jfloat x, jfloat y, jint width, jint height, jint argb, jfloat size) {
+    if (!prepare() || width <= 0 || height <= 0) return JNI_FALSE;
+    avi::PaintView view = currentView(width, height);
     uint32_t c = uint32_t(argb);
     uint32_t rgba = (c << 8) | (c >> 24);
-    return painter().beginStroke(surfaces(), view, x, y, rgba, radiusPx) ? JNI_TRUE : JNI_FALSE;
+    return painter().beginStroke(surfaces(), view, x, y, rgba, size * modelSize() * 0.5f) ? JNI_TRUE : JNI_FALSE;
+}
+
+// The brush as it lies on the surface under a screen point: a ring of screen points (x, y pairs), or null when the
+// point misses the model.
+AVI_JNI(jfloatArray, paintCursor)(JNIEnv* env, jclass, jfloat x, jfloat y, jint width, jint height, jfloat size) {
+    constexpr int kPoints = 48;
+    if (width <= 0 || height <= 0 || !prepare()) return nullptr;
+    avi::PaintView view = currentView(width, height);
+    float p[3], n[3];
+    if (!avi::pickSurface(cursorSurfaces(), view, x, y, p, n)) return nullptr;
+    float r = size * modelSize() * 0.5f;
+    // Two directions along the surface.
+    float a[3] = {std::fabs(n[0]) < 0.9f ? 1.0f : 0.0f, std::fabs(n[0]) < 0.9f ? 0.0f : 1.0f, 0.0f};
+    float t1[3] = {a[1] * n[2] - a[2] * n[1], a[2] * n[0] - a[0] * n[2], a[0] * n[1] - a[1] * n[0]};
+    float l = std::sqrt(t1[0] * t1[0] + t1[1] * t1[1] + t1[2] * t1[2]);
+    for (float& v : t1) v /= l;
+    float t2[3] = {n[1] * t1[2] - n[2] * t1[1], n[2] * t1[0] - n[0] * t1[2], n[0] * t1[1] - n[1] * t1[0]};
+    const float* m = view.viewProjection;
+    std::vector<float> out(kPoints * 2);
+    for (int i = 0; i < kPoints; i++) {
+        float ang = 6.2831853f * i / kPoints, cs = std::cos(ang) * r, sn = std::sin(ang) * r;
+        float q[3];
+        for (int k = 0; k < 3; k++) q[k] = p[k] + t1[k] * cs + t2[k] * sn + n[k] * r * 0.02f;
+        float cx = m[0] * q[0] + m[4] * q[1] + m[8] * q[2] + m[12];
+        float cy = m[1] * q[0] + m[5] * q[1] + m[9] * q[2] + m[13];
+        float cw = m[3] * q[0] + m[7] * q[1] + m[11] * q[2] + m[15];
+        if (cw <= 1e-6f) return nullptr;
+        out[i * 2] = (cx / cw * 0.5f + 0.5f) * width;
+        out[i * 2 + 1] = (0.5f - cy / cw * 0.5f) * height;
+    }
+    jfloatArray arr = env->NewFloatArray(jsize(out.size()));
+    if (arr) env->SetFloatArrayRegion(arr, 0, jsize(out.size()), out.data());
+    return arr;
+}
+
+// The brush diameter in pixels, as it looks at the middle of the model with the camera as it is now.
+AVI_JNI(jfloat, paintBrushPixels)(JNIEnv*, jclass, jint height, jfloat size) {
+    if (height <= 0 || !prepare()) return 0.0f;
+    avi::PaintView view = currentView(1, height);
+    float d = std::max(avi::renderer().camera().distance, 1e-6f);
+    return size * modelSize() / (view.pixelAngle * d);
 }
 
 AVI_JNI(void, paintMove)(JNIEnv*, jclass, jfloat x, jfloat y) { painter().strokeTo(x, y); }

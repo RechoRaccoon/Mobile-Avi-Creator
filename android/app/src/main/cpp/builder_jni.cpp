@@ -30,6 +30,7 @@ struct Edit {
     Vec3 normal{0, 1, 0};
     int axis = -1;  // locked axis while dragging, -1 for free
 } gEdit;
+Vec3 gGizmoPivot{0, 0, 0};
 
 constexpr float kPi = 3.14159265358979f;
 constexpr float kLockDegrees = 15.0f;
@@ -284,15 +285,21 @@ AVI_JNI(void, twist)(JNIEnv*, jclass, jfloat radians, jfloat scale, jboolean sna
     changed();
 }
 
-// Keyboard: rotate around one axis (0..2) or the view (-1), scale on all or one axis.
+// Rotate around one axis (0..2) or the view (-1). `radians` is the turn seen on screen (y down), so the model
+// turns the way the finger or mouse went whichever way the axis faces.
 AVI_JNI(void, rotateAxis)(JNIEnv*, jclass, jint axis, jfloat radians) {
     Vec3 f, r, u;
     basis(avi::renderer().camera(), f, r, u);
     Vec3 a = f;
-    if (axis >= 0 && axis < 3) { a = {0, 0, 0}; a[axis] = 1; }
+    float turn = radians;
+    if (axis >= 0 && axis < 3) {
+        a = {0, 0, 0};
+        a[axis] = 1;
+        if (f[axis] < 0) turn = -turn;  // the axis points at the viewer
+    }
     LOCK;
     gEdit.axis = axis;
-    gBuilder.setRotate(a, radians);
+    gBuilder.setRotate(a, turn);
     changed();
 }
 
@@ -384,6 +391,103 @@ AVI_JNI(void, loopCut)(JNIEnv*, jclass, jint a, jint b, jfloat x, jfloat y, jint
 
 AVI_JNI(void, merge)(JNIEnv*, jclass) { LOCK; gBuilder.checkpoint(); gBuilder.merge(); changed(); }
 AVI_JNI(void, delete)(JNIEnv*, jclass) { LOCK; gBuilder.checkpoint(); gBuilder.remove(); changed(); }
+
+AVI_JNI(void, subdivide)(JNIEnv*, jclass, jfloat px, jfloat sizePx, jint levels, jboolean snap) {
+    float a = std::clamp(px / std::max(sizePx, 1.0f), 0.0f, 1.0f);
+    if (snap) a = snapTo(a, 0.25f);
+    LOCK;
+    gBuilder.setSubdivide(levels, a);
+    changed();
+}
+
+AVI_JNI(void, smooth)(JNIEnv*, jclass, jfloat px, jfloat sizePx, jboolean snap) {
+    float a = std::clamp(px / std::max(sizePx * 2, 1.0f), 0.0f, 1.0f);
+    if (snap) a = snapTo(a, 0.25f);
+    LOCK;
+    gBuilder.setSmooth(a);
+    changed();
+}
+
+// One-step actions, by OP_ number: duplicate, fill, bridge, connect, flip, join, separate, merge, delete.
+AVI_JNI(void, run)(JNIEnv*, jclass, jint op) {
+    LOCK;
+    gBuilder.checkpoint();
+    switch (avi::Op(op)) {
+    case avi::Op::Duplicate: gBuilder.duplicate(); break;
+    case avi::Op::Fill: gBuilder.fill(); break;
+    case avi::Op::Bridge: gBuilder.bridge(); break;
+    case avi::Op::Connect: gBuilder.connect(); break;
+    case avi::Op::Flip: gBuilder.flip(); break;
+    case avi::Op::Join: gBuilder.join(); break;
+    case avi::Op::Separate: gBuilder.separate(); break;
+    case avi::Op::Merge: gBuilder.merge(); break;
+    case avi::Op::Delete: gBuilder.remove(); break;
+    default: break;
+    }
+    changed();
+}
+
+// Selection helpers: 0 all (or none), 1 invert, 2 linked.
+AVI_JNI(void, select)(JNIEnv*, jclass, jint how) {
+    LOCK;
+    if (how == 0) gBuilder.selectAll();
+    else if (how == 1) gBuilder.invert();
+    else gBuilder.selectLinked();
+    changed();
+}
+
+// The gizmo: [pivot x, pivot y, then per axis x, y, z: screen x, y of a point `lengthPx` along it, and 1 when it
+// points away from the viewer], or empty with nothing selected.
+AVI_JNI(jfloatArray, gizmo)(JNIEnv* env, jclass, jint w, jint h, jfloat lengthPx) {
+    float vp[16];
+    avi::renderer().viewProjection(vp);
+    Vec3 f, r, u;
+    basis(avi::renderer().camera(), f, r, u);
+    {
+        LOCK;
+        if (gBuilder.selected.empty() && gBuilder.edges.empty()) return env->NewFloatArray(0);
+        // While an edit runs the gizmo stays where it started, so a drag along it is measured from a fixed place.
+        gGizmoPivot = gBuilder.editing() ? gEdit.pivot : gBuilder.pivot();
+    }
+    float scale = worldPerPixel(w, h) * lengthPx;
+    Screen c = project(gGizmoPivot, vp, w, h);
+    if (!c.ok) return env->NewFloatArray(0);
+    float out[11] = {c.x, c.y};
+    for (int k = 0; k < 3; ++k) {
+        Vec3 d{0, 0, 0};
+        d[k] = scale;
+        Screen e = project(add(gGizmoPivot, d), vp, w, h);
+        out[2 + k * 3] = e.ok ? e.x : c.x;
+        out[3 + k * 3] = e.ok ? e.y : c.y;
+        out[4 + k * 3] = f[k] > 0 ? 1.0f : 0.0f;
+    }
+    jfloatArray a = env->NewFloatArray(11);
+    env->SetFloatArrayRegion(a, 0, 11, out);
+    return a;
+}
+
+// The rotate gizmo's circle around an axis, `radiusPx` across at the pivot: `n` screen points x, y.
+AVI_JNI(jfloatArray, ring)(JNIEnv* env, jclass, jint axis, jint w, jint h, jfloat radiusPx, jint n) {
+    float vp[16];
+    avi::renderer().viewProjection(vp);
+    float rad = worldPerPixel(w, h) * radiusPx;
+    Vec3 pivot;
+    { LOCK; pivot = gGizmoPivot; }
+    std::vector<float> out;
+    int a = (axis + 1) % 3, b = (axis + 2) % 3;
+    for (int i = 0; i < n; ++i) {
+        float t = 2 * kPi * float(i) / float(n);
+        Vec3 p = pivot;
+        p[a] += rad * std::cos(t);
+        p[b] += rad * std::sin(t);
+        Screen s = project(p, vp, w, h);
+        out.push_back(s.x);
+        out.push_back(s.y);
+    }
+    jfloatArray arr = env->NewFloatArray(jsize(out.size()));
+    env->SetFloatArrayRegion(arr, 0, jsize(out.size()), out.data());
+    return arr;
+}
 
 AVI_JNI(jboolean, undo)(JNIEnv*, jclass) { LOCK; bool ok = gBuilder.undo(); changed(); return ok; }
 AVI_JNI(jboolean, redo)(JNIEnv*, jclass) { LOCK; bool ok = gBuilder.redo(); changed(); return ok; }

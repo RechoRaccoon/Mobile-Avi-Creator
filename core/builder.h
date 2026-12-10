@@ -11,8 +11,11 @@ namespace avi {
 
 enum class Part { Object, Face, Edge, Point };
 
-// Modeling actions offered on the hold ring, in ring order.
-enum class Op { Extrude, Inset, Bevel, LoopCut, Merge, Delete };
+// Modeling actions for the current selection. The numbers are shared with the app, so new ones go at the end.
+enum class Op {
+    Extrude, Inset, Bevel, LoopCut, Merge, Delete,
+    Subdivide, Smooth, Duplicate, Fill, Bridge, Connect, Flip, Join, Separate,
+};
 
 struct Pick {
     int object = -1;
@@ -41,6 +44,11 @@ public:
     void tap(const Pick& p, bool add);
     void selectLoop(const Pick& p);
     void clear();
+    // Everything in the current part, or nothing when everything already is.
+    void selectAll();
+    void invert();
+    // Grows the selection to every face joined to it.
+    void selectLinked();
 
     // Points that edits move: the selection, expanded to points.
     std::vector<int> selectedPoints() const;
@@ -70,6 +78,18 @@ public:
     void setLoopCut(int a, int b, float t);
     void merge();
     void remove();
+    // Splits the selected faces `levels` times, `smooth` 0..1 toward a rounded surface. Edges alone are halved.
+    void setSubdivide(int levels, float smooth);
+    // Evens out the selected points toward their neighbors, `amount` 0..1.
+    void setSmooth(float amount);
+    // The rest are one step each; the caller checkpoints first.
+    void duplicate();  // copies the selection and selects the copy
+    void fill();       // a face through the selected points or edge loop
+    void bridge();     // quads between two selected edge loops
+    void connect();    // cuts faces between selected points
+    void flip();       // turns the selected faces inside out
+    void join();       // selected objects into one
+    void separate();   // selected faces into their own object
     // Average normal of the selected faces (or of the faces beside the selection), for extrude.
     Vec3 normal() const;
 
@@ -94,6 +114,8 @@ private:
     void fromBase();
     std::vector<int> twinFaces(const PolyMesh& m, const std::vector<int>& faceIds) const;
     std::vector<std::array<int, 2>> selectedEdges() const;
+    // Makes `faces` of the active object the selection in the current part.
+    void selectFaces(const std::vector<int>& faces);
 };
 
 }  // namespace avi
