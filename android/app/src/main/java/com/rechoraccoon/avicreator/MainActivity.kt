@@ -1,19 +1,28 @@
 package com.rechoraccoon.avicreator
 
 import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import java.io.File
+import java.util.concurrent.Executors
 
 class MainActivity : Activity(), Hud.Host {
 
     private lateinit var state: AppState
     private lateinit var viewport: Viewport
     private lateinit var hud: Hud
+    private val io = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,8 +44,47 @@ class MainActivity : Activity(), Hud.Host {
             insets
         }
 
-        // No project open yet: start on the project list.
-        if (state.project == null) hud.setMenu(true)
+        // Reopen the last project where the camera was left; with none, start on the project grid.
+        val last = state.project?.let { state.project(it) }
+        if (last == null) {
+            state.project = null
+            hud.setMenu(true)
+        } else {
+            load(last, frame = state.camera == null, thumbnail = false)
+        }
+    }
+
+    /** Loads a project's model off the UI thread. A model that will not load sends the user back to the grid. */
+    private fun load(project: Project, frame: Boolean, thumbnail: Boolean, onFail: () -> Unit = {}) {
+        Core.clearModel()
+        viewport.requestRender()
+        io.execute {
+            val ok = Core.loadModel(project.model.path)
+            if (ok && frame) Core.frameModel()
+            main.post {
+                if (!ok) {
+                    if (state.project == project.id) state.project = null
+                    onFail()
+                    hud.setMenu(true)
+                    return@post
+                }
+                viewport.requestRender()
+                if (thumbnail) saveThumbnail(project)
+            }
+        }
+    }
+
+    /** A project's tile cover: the view at its last save. */
+    private fun saveThumbnail(project: Project) {
+        viewport.capture(THUMB) { bmp -> io.execute { writePng(bmp, project.thumbnail) } }
+    }
+
+    private fun writePng(bmp: Bitmap, target: File) {
+        runCatching {
+            val tmp = File(target.parentFile, target.name + ".tmp")
+            tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it); it.fd.sync() }
+            tmp.renameTo(target)
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -99,12 +147,56 @@ class MainActivity : Activity(), Hud.Host {
 
     override fun onRedo() = Unit
 
-    override fun onSave(): Boolean {
+    private fun saveAll(): Boolean {
         state.camera = Core.getCamera()
+        state.project?.let { id -> state.project(id)?.let { saveThumbnail(it) } }
         return state.save()
     }
 
+    override fun onSave(): Boolean = saveAll()
+
     override fun onOpenProject(project: Project) {
         state.project = project.id
+        hud.setMenu(false)
+        load(project, frame = true, thumbnail = false)
+    }
+
+    override fun onCreateProject() {
+        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")  // .fbx has no MIME type every file app agrees on
+        @Suppress("DEPRECATION")
+        runCatching { startActivityForResult(pick, PICK_FBX) }
+    }
+
+    @Deprecated("Activity result handling")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PICK_FBX || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        io.execute {
+            val file = displayName(uri) ?: ""
+            if (!file.endsWith(".fbx", ignoreCase = true)) return@execute
+            val input = runCatching { contentResolver.openInputStream(uri) }.getOrNull() ?: return@execute
+            val project = state.createProject(file.dropLast(4), input) ?: return@execute
+            main.post {
+                state.project = project.id
+                hud.setMenu(false)
+                // Creating a project is its first save, so its tile gets a cover straight away.
+                load(project, frame = true, thumbnail = true, onFail = { state.deleteProject(project) })
+            }
+        }
+    }
+
+    private fun displayName(uri: android.net.Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+
+    private companion object {
+        const val PICK_FBX = 1
+        const val THUMB = 512
     }
 }
