@@ -47,6 +47,27 @@ struct PolyMesh {
     void deleteFaces(std::vector<int> faceIds);
     void deletePoints(const std::vector<int>& pointIds);
     void deleteEdges(const std::vector<std::array<int, 2>>& edges);  // and the faces beside them
+    // Splits each face into quads around its middle (one level), the new points pulled toward a smooth
+    // (Catmull-Clark) surface by `smooth` 0..1. Faces beside them get the new edge points too. Returns the new faces.
+    std::vector<int> subdivide(const std::vector<int>& faceIds, float smooth);
+    // Splits each edge at its middle, in every face that uses it. Returns the new points.
+    std::vector<int> splitEdges(const std::vector<std::array<int, 2>>& edges);
+    // Moves each point `amount` 0..1 of the way to the middle of its neighbors, `passes` times.
+    void relax(const std::vector<int>& pointIds, float amount, int passes);
+    void flipFaces(const std::vector<int>& faceIds);
+    // Copies the faces with their own points. Returns the copies' face ids.
+    std::vector<int> duplicateFaces(const std::vector<int>& faceIds);
+    // A new face through the points: in loop order when the edges join up, else around their middle. Its
+    // winding follows the faces beside it. Returns the face id or -1.
+    int fill(const std::vector<int>& pointIds, const std::vector<std::array<int, 2>>& edges);
+    // Joins two separate edge chains or loops with a strip of quads. Returns the new faces, empty if not two.
+    std::vector<int> bridge(const std::vector<std::array<int, 2>>& edges);
+    // Cuts each face that holds two of the points (not side by side) in two between them. Returns new edges.
+    std::vector<std::array<int, 2>> connect(const std::vector<int>& pointIds);
+    // Faces joined to these faces through shared points.
+    std::vector<int> linkedFaces(const std::vector<int>& faceIds) const;
+    // Adds another mesh's points and faces to this one.
+    void append(const PolyMesh& other);
     // Copies every face to the other side of x = 0, sharing the points that sit on it.
     void mirrorX();
     // Removes points no face uses, renumbering faces.

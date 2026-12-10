@@ -53,6 +53,14 @@ class Viewport(context: Context, private val state: AppState) : GLSurfaceView(co
 
     private val tool get() = Input.of(state.tool)
 
+    /** Called whenever a frame is asked for, so UI drawn over the model (like the Builder's gizmo) can follow. */
+    var onRequestRender: (() -> Unit)? = null
+
+    override fun requestRender() {
+        super.requestRender()
+        onRequestRender?.invoke()
+    }
+
     /** Draws a frame and hands back a square crop of its middle, for a project tile. Called back on the GL thread. */
     fun capture(size: Int, onDone: (Bitmap) -> Unit) = queueEvent {
         Core.draw()
