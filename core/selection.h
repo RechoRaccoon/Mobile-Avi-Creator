@@ -46,6 +46,8 @@ public:
     using StepSink = std::function<void(const State& before, const State& after)>;
     void setStepSink(StepSink sink);
     void restore(const State& state);
+    // A copy of the whole selection, for saving it with the project.
+    State state() const;
 
     // Forgets everything and sizes the selection for a newly opened model.
     void reset(const std::vector<MeshGeometry>& meshes);

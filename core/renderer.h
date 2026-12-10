@@ -37,7 +37,18 @@ public:
     // Points the camera at the whole scene.
     void frameScene();
 
+    // Turns around the orbit pivot when one is set (see setOrbitPivot), otherwise around the target.
     void orbit(float dx, float dy);
+    // Turns to an absolute yaw and pitch, around the orbit pivot when one is set.
+    void orbitTo(float yaw, float pitch);
+    // The point the next orbit turns around, picked when a drag starts. Forgotten when the scene changes.
+    void setOrbitPivot(const float pivot[3]);
+    void clearOrbitPivot();
+    // Degrees clockwise the picture is turned on the surface (0, 90, 180, 270), so it stays upright when the
+    // phone is held sideways while the app stays in portrait.
+    void setRoll(int degrees);
+    // The height of the view as the user sees it, in pixels: the surface's width when it is turned sideways.
+    int uprightHeight();
     void zoom(float scale);
     void pan(float dx, float dy);
     // x, y: pixels from the view's top left.
@@ -56,6 +67,8 @@ private:
 
     std::mutex mutex_;
     Camera camera_;
+    bool hasPivot_ = false;
+    float pivot_[3] = {0.0f, 0.0f, 0.0f};
     int width_ = 1, height_ = 1;
 
     std::shared_ptr<Scene> scene_;      // what the UI set, guarded by mutex_

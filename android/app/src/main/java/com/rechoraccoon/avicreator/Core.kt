@@ -7,7 +7,17 @@ object Core {
     @JvmStatic external fun surfaceCreated()
     @JvmStatic external fun resize(width: Int, height: Int)
     @JvmStatic external fun draw()
+    /** dx, dy: a drag as a fraction of the view's height, as the user sees the view. Turns around the orbit pivot. */
     @JvmStatic external fun orbit(dx: Float, dy: Float)
+    /** Turns the view to an absolute yaw and pitch around the orbit pivot. */
+    @JvmStatic external fun orbitTo(yaw: Float, pitch: Float)
+    /**
+     * Picks what the next orbit turns around: the model under the point (x, y from 0 to 1, top left first), or the
+     * middle of the shown meshes when it misses. Call when a drag starts.
+     */
+    @JvmStatic external fun orbitPivot(x: Float, y: Float)
+    /** Turns the picture by 0, 90, 180 or 270 degrees clockwise, so it stays upright when the phone is held sideways. */
+    @JvmStatic external fun setRoll(degrees: Int)
     @JvmStatic external fun zoom(scale: Float)
     @JvmStatic external fun pan(dx: Float, dy: Float)
     /** Zooms toward a point in viewport pixels, which stays under the cursor. */
@@ -89,4 +99,8 @@ object Core {
     @JvmStatic external fun unhideAllMeshes()
     @JvmStatic external fun anyMeshSelected(): Boolean
     @JvmStatic external fun anyMeshHidden(): Boolean
+    /** The selection and the hidden meshes as text, saved with the project. Empty with no model. */
+    @JvmStatic external fun selectionSave(): String
+    /** Any thread, after loadModel. Puts a saved selection and the hidden meshes back, without an undo step. */
+    @JvmStatic external fun selectionLoad(text: String): Boolean
 }

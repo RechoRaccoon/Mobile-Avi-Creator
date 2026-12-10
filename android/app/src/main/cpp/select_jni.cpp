@@ -2,13 +2,17 @@
 #include <EGL/egl.h>
 #include <jni.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <memory>
 #include <mutex>
+#include <sstream>
+#include <string>
 #include <vector>
 
 #include "history.h"
+#include "pick.h"
 #include "renderer.h"
 #include "scene.h"
 #include "select_tool.h"
@@ -273,4 +277,146 @@ AVI_JNI(jboolean, anyMeshHidden)(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> l(s.mutex);
     sync(s);
     return s.selection.anyMeshHidden() ? JNI_TRUE : JNI_FALSE;
+}
+
+// ---- orbit pivot
+
+// Picks what the next orbit turns around: the model under the point (x, y from 0 to 1, top left first), or the middle
+// of every shown mesh when the point misses the model.
+AVI_JNI(void, orbitPivot)(JNIEnv*, jclass, jfloat x, jfloat y) {
+    Service& s = service();
+    std::lock_guard<std::mutex> l(s.mutex);
+    sync(s);
+    if (!s.scene) { avi::renderer().clearOrbitPivot(); return; }
+    float o[3], d[3];
+    if (ray(x, y, o, d)) {
+        avi::PickHit hit = avi::pick(s.geometry, s.selection, o, d);
+        if (hit) {
+            float p[3] = {o[0] + d[0] * hit.distance, o[1] + d[1] * hit.distance, o[2] + d[2] * hit.distance};
+            avi::renderer().setOrbitPivot(p);
+            return;
+        }
+    }
+    float lo[3] = {INFINITY, INFINITY, INFINITY}, hi[3] = {-INFINITY, -INFINITY, -INFINITY};
+    for (size_t m = 0; m < s.geometry.size(); m++) {
+        const avi::MeshGeometry& g = s.geometry[m];
+        if (!g.positions || s.selection.meshHidden(int(m))) continue;
+        for (int v = 0; v < g.vertexCount; v++)
+            for (int k = 0; k < 3; k++) {
+                float c = g.positions[v * 3 + k];
+                lo[k] = std::min(lo[k], c);
+                hi[k] = std::max(hi[k], c);
+            }
+    }
+    if (!(lo[0] <= hi[0])) { avi::renderer().clearOrbitPivot(); return; }
+    float mid[3] = {(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
+    avi::renderer().setOrbitPivot(mid);
+}
+
+// ---- saving: the selection and what is hidden, kept with the project.
+
+namespace {
+
+// Ids where a mask is set, as runs: "a" or "a-b".
+void putRuns(std::ostringstream& out, const std::vector<uint8_t>& mask) {
+    size_t i = 0;
+    while (i < mask.size()) {
+        if (!mask[i]) { i++; continue; }
+        size_t j = i;
+        while (j + 1 < mask.size() && mask[j + 1]) j++;
+        out << ' ' << i;
+        if (j > i) out << '-' << j;
+        i = j + 1;
+    }
+}
+
+// Reads runs back into a mask of `size`; false if any id is out of range.
+bool getRuns(std::istringstream& in, std::vector<uint8_t>& mask, size_t size) {
+    mask.assign(size, 0);
+    std::string run;
+    while (in >> run) {
+        size_t dash = run.find('-');
+        long a = -1, b = -1;
+        try {
+            a = std::stol(run.substr(0, dash));
+            b = dash == std::string::npos ? a : std::stol(run.substr(dash + 1));
+        } catch (...) { return false; }
+        if (a < 0 || b < a || size_t(b) >= size) return false;
+        for (long k = a; k <= b; k++) mask[size_t(k)] = 1;
+    }
+    return true;
+}
+
+}  // namespace
+
+// "selection 1", "meshes n", then "hidden ...", "selected ..." (mesh ids) and "polygons m ..." (triangle ids).
+AVI_JNI(jstring, selectionSave)(JNIEnv* env, jclass) {
+    Service& s = service();
+    std::ostringstream out;
+    {
+        std::lock_guard<std::mutex> l(s.mutex);
+        sync(s);
+        if (!s.scene) return env->NewStringUTF("");
+        avi::Selection::State st = s.selection.state();
+        out << "selection 1\n";
+        out << "meshes " << st.meshSelected.size() << '\n';
+        out << "hidden";
+        putRuns(out, st.meshHidden);
+        out << "\nselected";
+        putRuns(out, st.meshSelected);
+        out << '\n';
+        for (size_t m = 0; m < st.polygons.size(); m++) {
+            bool any = false;
+            for (auto v : st.polygons[m]) if (v) { any = true; break; }
+            if (!any) continue;
+            out << "polygons " << m;
+            putRuns(out, st.polygons[m]);
+            out << '\n';
+        }
+    }
+    return env->NewStringUTF(out.str().c_str());
+}
+
+// Puts a saved selection back on the model just loaded, without an undo step. Anything that doesn't fit the model
+// (a different mesh count) is ignored. Any thread.
+AVI_JNI(jboolean, selectionLoad)(JNIEnv* env, jclass, jstring jtext) {
+    const char* c = env->GetStringUTFChars(jtext, nullptr);
+    std::istringstream in(c);
+    env->ReleaseStringUTFChars(jtext, c);
+    Service& s = service();
+    std::lock_guard<std::mutex> l(s.mutex);
+    sync(s);
+    if (!s.scene) return JNI_FALSE;
+    size_t meshes = s.geometry.size();
+    avi::Selection::State st;
+    st.meshSelected.assign(meshes, 0);
+    st.meshHidden.assign(meshes, 0);
+    st.polygons.assign(meshes, {});
+    std::string line;
+    bool header = false;
+    while (std::getline(in, line)) {
+        std::istringstream l2(line);
+        std::string tag;
+        l2 >> tag;
+        if (tag == "selection") header = true;
+        else if (tag == "meshes") {
+            size_t n = 0;
+            if (!(l2 >> n) || n != meshes) return JNI_FALSE;
+        } else if (tag == "hidden") {
+            if (!getRuns(l2, st.meshHidden, meshes)) return JNI_FALSE;
+        } else if (tag == "selected") {
+            if (!getRuns(l2, st.meshSelected, meshes)) return JNI_FALSE;
+        } else if (tag == "polygons") {
+            long m = -1;
+            if (!(l2 >> m) || m < 0 || size_t(m) >= meshes) return JNI_FALSE;
+            if (!getRuns(l2, st.polygons[size_t(m)], size_t(s.geometry[size_t(m)].triangleCount))) return JNI_FALSE;
+        }
+    }
+    if (!header) return JNI_FALSE;
+    for (size_t m = 0; m < meshes; m++)
+        if (st.meshHidden[m]) { st.meshSelected[m] = 0; st.polygons[m].clear(); }
+    s.selection.restore(st);
+    s.tool.clearHover();
+    applyVisibility(s);
+    return JNI_TRUE;
 }

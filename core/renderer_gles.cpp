@@ -224,6 +224,7 @@ void Renderer::addBeforeDraw(BeforeDraw hook) {
 void Renderer::setScene(std::shared_ptr<Scene> scene) {
     std::lock_guard<std::mutex> l(mutex_);
     scene_ = std::move(scene);
+    hasPivot_ = false;
     visible_.assign(scene_ ? scene_->meshes.size() : 0, 1);
     if (scene_) for (size_t i = 0; i < scene_->meshes.size(); i++) visible_[i] = scene_->meshes[i].visible;
 }
@@ -243,6 +244,7 @@ void Renderer::setMeshVisible(int mesh, bool visible) {
 void Renderer::frameScene() {
     std::lock_guard<std::mutex> l(mutex_);
     if (!scene_) return;
+    hasPivot_ = false;
     float r = 0.0f;
     for (int k = 0; k < 3; k++) {
         camera_.state.target[k] = (scene_->boundsMin[k] + scene_->boundsMax[k]) * 0.5f;
@@ -255,16 +257,52 @@ void Renderer::frameScene() {
     camera_.state.distance = r / std::sin(Camera::kFov * 0.5f);
 }
 
-void Renderer::orbit(float dx, float dy) { std::lock_guard<std::mutex> l(mutex_); camera_.orbit(dx, dy); }
+void Renderer::orbit(float dx, float dy) {
+    std::lock_guard<std::mutex> l(mutex_);
+    if (hasPivot_) camera_.orbitAround(dx, dy, pivot_);
+    else camera_.orbit(dx, dy);
+}
+void Renderer::orbitTo(float yaw, float pitch) {
+    std::lock_guard<std::mutex> l(mutex_);
+    if (hasPivot_) { camera_.turnTo(yaw, pitch, pivot_); return; }
+    camera_.state.yaw = yaw;
+    camera_.state.pitch = pitch;
+}
+void Renderer::setOrbitPivot(const float pivot[3]) {
+    std::lock_guard<std::mutex> l(mutex_);
+    for (int k = 0; k < 3; k++) pivot_[k] = pivot[k];
+    hasPivot_ = std::isfinite(pivot[0]) && std::isfinite(pivot[1]) && std::isfinite(pivot[2]);
+}
+void Renderer::clearOrbitPivot() { std::lock_guard<std::mutex> l(mutex_); hasPivot_ = false; }
+void Renderer::setRoll(int degrees) {
+    std::lock_guard<std::mutex> l(mutex_);
+    degrees = ((degrees % 360) + 360) % 360;
+    camera_.roll = degrees - degrees % 90;
+}
+int Renderer::uprightHeight() {
+    std::lock_guard<std::mutex> l(mutex_);
+    return camera_.roll == 90 || camera_.roll == 270 ? width_ : height_;
+}
 void Renderer::zoom(float scale) { std::lock_guard<std::mutex> l(mutex_); camera_.zoom(scale); }
 void Renderer::pan(float dx, float dy) { std::lock_guard<std::mutex> l(mutex_); camera_.pan(dx, dy); }
 void Renderer::zoomAt(float scale, float x, float y) {
     std::lock_guard<std::mutex> l(mutex_);
     float w = float(width_), h = float(height_);
-    camera_.zoomAt(scale, x / w * 2.0f - 1.0f, 1.0f - y / h * 2.0f, w / h);
+    float sx = x / w * 2.0f - 1.0f, sy = 1.0f - y / h * 2.0f;
+    // The point as the user sees it, with the picture turned by the roll.
+    switch (camera_.roll) {
+    case 90: camera_.zoomAt(scale, sy, -sx, h / w); break;
+    case 180: camera_.zoomAt(scale, -sx, -sy, w / h); break;
+    case 270: camera_.zoomAt(scale, -sy, sx, h / w); break;
+    default: camera_.zoomAt(scale, sx, sy, w / h); break;
+    }
 }
 CameraState Renderer::camera() { std::lock_guard<std::mutex> l(mutex_); return camera_.state; }
-void Renderer::setCamera(const CameraState& s) { std::lock_guard<std::mutex> l(mutex_); camera_.state = s; }
+void Renderer::setCamera(const CameraState& s) {
+    std::lock_guard<std::mutex> l(mutex_);
+    camera_.state = s;
+    hasPivot_ = false;
+}
 void Renderer::viewProjection(float out[16]) {
     std::lock_guard<std::mutex> l(mutex_);
     camera_.viewProjection(float(width_) / float(height_), out);

@@ -3,7 +3,9 @@
 #include <jni.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <locale>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -539,8 +541,12 @@ AVI_JNI(jfloatArray, guide)(JNIEnv* env, jclass, jint w, jint h) {
 }
 
 // Built meshes as text, saved with the project: "o" starts a mesh, "v x y z" a point, "f a b c ..." a face.
+// After the meshes, what the Builder had picked: "part n", "mirror 0|1", "active n", "s ids..." (objects, faces or
+// points by part) and "e a b" per selected edge. Unity reads only o, v and f.
 AVI_JNI(jstring, save)(JNIEnv* env, jclass) {
     std::ostringstream s;
+    s.imbue(std::locale::classic());
+    s.precision(9);  // every float comes back exactly
     {
         LOCK;
         s << "builder 1\n";
@@ -553,6 +559,15 @@ AVI_JNI(jstring, save)(JNIEnv* env, jclass) {
                 s << '\n';
             }
         }
+        s << "part " << int(gBuilder.part) << '\n';
+        s << "mirror " << (gBuilder.mirror ? 1 : 0) << '\n';
+        s << "active " << gBuilder.active << '\n';
+        if (!gBuilder.selected.empty()) {
+            s << 's';
+            for (int i : gBuilder.selected) s << ' ' << i;
+            s << '\n';
+        }
+        for (const auto& e : gBuilder.edges) s << "e " << e[0] << ' ' << e[1] << '\n';
     }
     return env->NewStringUTF(s.str().c_str());
 }
@@ -561,10 +576,16 @@ AVI_JNI(void, load)(JNIEnv* env, jclass, jstring text) {
     const char* c = env->GetStringUTFChars(text, nullptr);
     std::istringstream in(c);
     env->ReleaseStringUTFChars(text, c);
+    in.imbue(std::locale::classic());
     std::vector<avi::PolyMesh> objects;
+    int part = 0, active = -1;
+    bool mirror = false;
+    std::vector<int> selected;
+    std::vector<std::array<int, 2>> edges;
     std::string line;
     while (std::getline(in, line)) {
         std::istringstream l(line);
+        l.imbue(std::locale::classic());
         std::string tag;
         l >> tag;
         if (tag == "o") objects.emplace_back();
@@ -578,10 +599,37 @@ AVI_JNI(void, load)(JNIEnv* env, jclass, jstring text) {
             while (l >> i)
                 if (i >= 0 && i < int(objects.back().points.size())) f.push_back(i);
             if (f.size() >= 3) objects.back().faces.push_back(f);
+        } else if (tag == "part") l >> part;
+        else if (tag == "mirror") { int m = 0; l >> m; mirror = m != 0; }
+        else if (tag == "active") l >> active;
+        else if (tag == "s") { int i; while (l >> i) selected.push_back(i); }
+        else if (tag == "e") {
+            std::array<int, 2> e{-1, -1};
+            if (l >> e[0] >> e[1]) edges.push_back(e);
         }
     }
     LOCK;
     gBuilder = avi::Builder();
     gBuilder.objects = std::move(objects);
+    gBuilder.part = avi::Part(std::clamp(part, 0, 3));
+    gBuilder.mirror = mirror;
+    // The selection comes back only when it still fits the meshes.
+    int count = int(gBuilder.objects.size());
+    bool ok = true;
+    if (gBuilder.part == avi::Part::Object) {
+        for (int i : selected) ok = ok && i >= 0 && i < count;
+    } else if (active >= 0 && active < count) {
+        const avi::PolyMesh& m = gBuilder.objects[size_t(active)];
+        int limit = gBuilder.part == avi::Part::Face ? int(m.faces.size()) : int(m.points.size());
+        for (int i : selected) ok = ok && i >= 0 && i < limit;
+        for (const auto& e : edges) ok = ok && e[0] >= 0 && e[1] >= 0 && e[0] < int(m.points.size()) && e[1] < int(m.points.size());
+    } else {
+        ok = selected.empty() && edges.empty();
+    }
+    if (ok && active < count) {
+        gBuilder.active = active;
+        gBuilder.selected = std::move(selected);
+        gBuilder.edges = std::move(edges);
+    }
     changed();
 }

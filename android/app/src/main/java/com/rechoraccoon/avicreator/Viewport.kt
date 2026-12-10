@@ -16,7 +16,8 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * The model view. Touch: the selected tool gets first say over one finger, otherwise one finger orbits;
+ * The model view. Touch: the selected tool gets first say over one finger, otherwise one finger orbits around the
+ * model under it;
  * pinch zooms and two fingers pan. Mouse works like Substance 3D Painter (see [mouse]), and the wheel zooms
  * toward the cursor. Draws only when something changes.
  */
@@ -70,7 +71,9 @@ class Viewport(context: Context, private val state: AppState) : GLSurfaceView(co
         if (w <= 0 || h <= 0) return@queueEvent
         val frame = Bitmap.createBitmap(a, 2, w, w, h, Bitmap.Config.ARGB_8888)
         val side = minOf(w, h)
-        val square = Bitmap.createBitmap(frame, (w - side) / 2, (h - side) / 2, side, side)
+        // Held sideways, the picture lies turned on the surface: turn the crop back so the tile shows it upright.
+        val turn = android.graphics.Matrix().apply { postRotate(Upright.degrees.toFloat()) }
+        val square = Bitmap.createBitmap(frame, (w - side) / 2, (h - side) / 2, side, side, turn, false)
         onDone(Bitmap.createScaledBitmap(square, size, size, true))
     }
 
@@ -136,6 +139,8 @@ class Viewport(context: Context, private val state: AppState) : GLSurfaceView(co
                         Drag.NONE
                     }
                 }
+                // The view turns around the model under the cursor, or the model's middle when the cursor misses it.
+                if (mouseDrag == Drag.ORBIT || mouseDrag == Drag.SNAP) orbitPivot(e.x, e.y)
                 if (mouseDrag == Drag.SNAP) {
                     snapFrom = Core.getCamera()
                     snapX = 0f
@@ -146,9 +151,7 @@ class Viewport(context: Context, private val state: AppState) : GLSurfaceView(co
             }
             MotionEvent.ACTION_MOVE -> {
                 toolPress?.onPointer(e)
-                val h = height.toFloat().coerceAtLeast(1f)
-                val dx = (e.x - lastX) / h
-                val dy = (e.y - lastY) / h
+                val (dx, dy) = seen(e.x - lastX, e.y - lastY)
                 when (mouseDrag) {
                     Drag.ORBIT -> Core.orbit(dx, dy)
                     Drag.SNAP -> snapOrbit(dx, dy)
@@ -178,10 +181,26 @@ class Viewport(context: Context, private val state: AppState) : GLSurfaceView(co
         val quarter = (PI / 2).toFloat()
         val yaw = from[0] - snapX * PI.toFloat()
         val pitch = from[1] + snapY * PI.toFloat()
-        val cam = from.copyOf()
-        cam[0] = (yaw / quarter).roundToInt() * quarter
-        cam[1] = ((pitch / quarter).roundToInt() * quarter).coerceIn(-quarter + 0.01f, quarter - 0.01f)
-        Core.setCamera(cam)
+        Core.orbitTo((yaw / quarter).roundToInt() * quarter,
+            ((pitch / quarter).roundToInt() * quarter).coerceIn(-quarter + 0.01f, quarter - 0.01f))
+    }
+
+    private fun orbitPivot(x: Float, y: Float) =
+        Core.orbitPivot(x / width.coerceAtLeast(1), y / height.coerceAtLeast(1))
+
+    /**
+     * A move on the screen in pixels, as the user sees it with the picture turned upright (see [Upright]): across
+     * and down, each as a fraction of the height of the view they see.
+     */
+    private fun seen(dx: Float, dy: Float): Pair<Float, Float> {
+        val side = Upright.degrees == 90 || Upright.degrees == 270
+        val h = (if (side) width else height).toFloat().coerceAtLeast(1f)
+        return when (Upright.degrees) {
+            90 -> -dy / h to dx / h
+            180 -> -dx / h to -dy / h
+            270 -> dy / h to -dx / h
+            else -> dx / h to dy / h
+        }
     }
 
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {
@@ -234,11 +253,13 @@ class Viewport(context: Context, private val state: AppState) : GLSurfaceView(co
         cy /= count
         val span = if (count >= 2) hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)) else 0f
 
+        // A one-finger drag starting (or going on after a second finger lifts) turns around the model under it.
+        if (count == 1 && lastCount != 1 && e.actionMasked != MotionEvent.ACTION_UP &&
+            e.actionMasked != MotionEvent.ACTION_CANCEL) orbitPivot(cx, cy)
+
         when (e.actionMasked) {
             MotionEvent.ACTION_MOVE -> if (count == lastCount) {
-                val h = height.toFloat().coerceAtLeast(1f)
-                val dx = (cx - lastX) / h
-                val dy = (cy - lastY) / h
+                val (dx, dy) = seen(cx - lastX, cy - lastY)
                 if (count == 1) {
                     Core.orbit(dx, dy)
                 } else {

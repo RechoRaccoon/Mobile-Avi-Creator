@@ -236,6 +236,7 @@ class Hud(context: Context, private val state: AppState, private val host: Host)
                 clip.reset()
                 clip.addRoundRect(inner, dp(Ui.INNER), dp(Ui.INNER), Path.Direction.CW)
                 c.clipPath(clip)
+                Upright.turn(c, inner.centerX(), inner.centerY())
                 // Cover the tile, cropping the longer side.
                 val scale = maxOf(inner.width() / bmp.width, inner.height() / bmp.height)
                 val w = bmp.width * scale
