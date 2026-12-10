@@ -47,8 +47,6 @@ public:
     bool anyPolygonSelected() const;
     void setIsland(int mesh, int triangle, bool select);
     void clearPolygons();
-    void selectAllPolygons();
-    void invertPolygons();
     // Copy of a mesh's polygon bits (1 = selected), empty when nothing of it is selected.
     std::vector<uint8_t> polygonMask(int mesh) const;
 

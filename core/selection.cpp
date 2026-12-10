@@ -236,25 +236,4 @@ void Selection::clearPolygons() {
     change([&] { for (auto& p : state_.polygons) p.clear(); });
 }
 
-void Selection::selectAllPolygons() {
-    change([&] {
-        for (size_t m = 0; m < meshes_.size(); m++) {
-            if (state_.meshHidden[m] || meshes_[m].triangleCount == 0) { state_.polygons[m].clear(); continue; }
-            state_.polygons[m].assign(size_t(meshes_[m].triangleCount), 1);
-        }
-    });
-}
-
-void Selection::invertPolygons() {
-    change([&] {
-        for (size_t m = 0; m < meshes_.size(); m++) {
-            if (state_.meshHidden[m]) continue;
-            auto& p = writable(int(m));
-            bool any = false;
-            for (auto& v : p) { v = v ? 0 : 1; any |= v != 0; }
-            if (!any) p.clear();
-        }
-    });
-}
-
 }  // namespace avi
