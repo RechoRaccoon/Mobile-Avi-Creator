@@ -284,22 +284,23 @@ class MainActivity : Activity(), Hud.Host {
     override fun onCreateProject() {
         val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("*/*")  // .fbx has no MIME type every file app agrees on
+            .setType("*/*")  // .fbx, .blend and .unitypackage have no MIME types every file app agrees on
         @Suppress("DEPRECATION")
-        runCatching { startActivityForResult(pick, PICK_FBX) }
+        runCatching { startActivityForResult(pick, PICK_MODEL) }
     }
 
     @Deprecated("Activity result handling")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != PICK_FBX || resultCode != RESULT_OK) return
+        if (requestCode != PICK_MODEL || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         io.execute {
             val file = displayName(uri) ?: ""
-            if (!file.endsWith(".fbx", ignoreCase = true)) return@execute
+            val extension = file.substringAfterLast('.', "").lowercase()
+            if (extension !in MODEL_TYPES) return@execute
             val input = runCatching { contentResolver.openInputStream(uri) }.getOrNull() ?: return@execute
-            val project = state.createProject(file.dropLast(4), input) ?: return@execute
+            val project = state.createProject(file.substringBeforeLast('.'), extension, input) ?: return@execute
             main.post {
                 state.project = project.id
                 hud.setMenu(false)
@@ -316,7 +317,8 @@ class MainActivity : Activity(), Hud.Host {
     }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
 
     private companion object {
-        const val PICK_FBX = 1
+        const val PICK_MODEL = 1
+        val MODEL_TYPES = setOf("fbx", "blend", "unitypackage")
         const val THUMB = 512
     }
 }
