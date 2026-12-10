@@ -53,5 +53,11 @@ struct Scene {
 
 // Reads an FBX file with its embedded textures. Returns null and fills error on failure.
 std::shared_ptr<Scene> loadFbx(const std::string& path, std::string* error);
+// Reads a .blend file's meshes, materials and packed textures.
+std::shared_ptr<Scene> loadBlend(const std::string& path, std::string* error);
+// Unpacks a .unitypackage into a folder as model.fbx, its textures and materials.txt, ready for loadFbx.
+bool importUnityPackage(const std::string& package, const std::string& folder, std::string* error);
+// Picks the reader by file extension: .fbx or .blend.
+std::shared_ptr<Scene> loadModel(const std::string& path, std::string* error);
 
 }  // namespace avi

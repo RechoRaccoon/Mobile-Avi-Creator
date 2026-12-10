@@ -25,16 +25,27 @@ AVI_JNI(void, zoom)(JNIEnv*, jclass, jfloat s) { gRenderer.zoom(s); }
 AVI_JNI(void, pan)(JNIEnv*, jclass, jfloat dx, jfloat dy) { gRenderer.pan(dx, dy); }
 AVI_JNI(void, zoomAt)(JNIEnv*, jclass, jfloat s, jfloat x, jfloat y) { gRenderer.zoomAt(s, x, y); }
 
-// Reads an FBX into the viewport. Slow for big files: call off the UI thread.
+// Reads an FBX or .blend into the viewport. Slow for big files: call off the UI thread.
 AVI_JNI(jboolean, loadModel)(JNIEnv* env, jclass, jstring jpath) {
     const char* c = env->GetStringUTFChars(jpath, nullptr);
     std::string path(c);
     env->ReleaseStringUTFChars(jpath, c);
     std::string error;
-    std::shared_ptr<avi::Scene> scene = avi::loadFbx(path, &error);
+    std::shared_ptr<avi::Scene> scene = avi::loadModel(path, &error);
     if (!scene) return JNI_FALSE;
     gRenderer.setScene(scene);
     return JNI_TRUE;
+}
+
+AVI_JNI(jboolean, importPackage)(JNIEnv* env, jclass, jstring jpackage, jstring jfolder) {
+    auto text = [&](jstring s) {
+        const char* c = env->GetStringUTFChars(s, nullptr);
+        std::string out(c);
+        env->ReleaseStringUTFChars(s, c);
+        return out;
+    };
+    std::string error;
+    return avi::importUnityPackage(text(jpackage), text(jfolder), &error) ? JNI_TRUE : JNI_FALSE;
 }
 
 AVI_JNI(void, clearModel)(JNIEnv*, jclass) { gRenderer.setScene(nullptr); }

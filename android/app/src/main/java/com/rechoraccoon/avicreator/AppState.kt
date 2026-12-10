@@ -8,9 +8,12 @@ import java.util.UUID
 
 enum class Tool { SELECT, PAINT, POLYGON, MODEL, AVATAR }
 
-/** A project folder: project.json, the imported model.fbx, thumb.png for its tile, and paint.bin for its layers. */
+/**
+ * A project folder: project.json, the imported model (model.fbx or model.blend; a Unity package is unpacked
+ * into model.fbx, textures/ and materials.txt), thumb.png for its tile, and paint.bin for its layers.
+ */
 class Project(val id: String, val name: String, val dir: File) {
-    val model get() = File(dir, "model.fbx")
+    val model get() = File(dir, "model.blend").takeIf { it.exists() } ?: File(dir, "model.fbx")
     val thumbnail get() = File(dir, "thumb.png")
     /** The painter's layers. */
     val paint get() = File(dir, "paint.bin")
@@ -43,14 +46,24 @@ class AppState(private val dir: File) {
 
     fun project(id: String): Project? = projects().firstOrNull { it.id == id }
 
-    /** Copies an FBX into a new project folder. Returns null if anything fails, leaving nothing behind. */
-    fun createProject(name: String, fbx: InputStream): Project? {
+    /**
+     * Copies a picked model file (extension fbx, blend or unitypackage) into a new project folder, unpacking a
+     * Unity package on the way. Slow for big files: call off the UI thread. Returns null if anything fails,
+     * leaving nothing behind.
+     */
+    fun createProject(name: String, extension: String, source: InputStream): Project? {
         val id = UUID.randomUUID().toString()
         val dir = File(projectsDir, id)
         val project = Project(id, name, dir)
         val ok = runCatching {
             dir.mkdirs()
-            fbx.use { input -> project.model.outputStream().use { out -> input.copyTo(out); out.fd.sync() } }
+            val target = File(dir, if (extension == "unitypackage") "source.unitypackage" else "model.$extension")
+            source.use { input -> target.outputStream().use { out -> input.copyTo(out); out.fd.sync() } }
+            if (extension == "unitypackage") {
+                val unpacked = Core.importPackage(target.path, dir.path)
+                target.delete()
+                if (!unpacked) error("package")
+            }
             writeAtomic(File(dir, "project.json"), JSONObject().put("version", 1).put("name", name).toString(2)) || error("write")
         }.isSuccess
         if (!ok) { dir.deleteRecursively(); return null }
