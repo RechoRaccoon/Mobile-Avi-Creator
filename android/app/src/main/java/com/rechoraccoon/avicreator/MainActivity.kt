@@ -74,6 +74,7 @@ class MainActivity : Activity(), Hud.Host {
         }
     }
 
+    /** A project's tile cover: the view at its last save. */
     private fun saveThumbnail(project: Project) {
         viewport.capture(THUMB) { bmp -> io.execute { writePng(bmp, project.thumbnail) } }
     }
@@ -157,7 +158,7 @@ class MainActivity : Activity(), Hud.Host {
     override fun onOpenProject(project: Project) {
         state.project = project.id
         hud.setMenu(false)
-        load(project, frame = true, thumbnail = !project.thumbnail.exists())
+        load(project, frame = true, thumbnail = false)
     }
 
     override fun onCreateProject() {
@@ -182,6 +183,7 @@ class MainActivity : Activity(), Hud.Host {
             main.post {
                 state.project = project.id
                 hud.setMenu(false)
+                // Creating a project is its first save, so its tile gets a cover straight away.
                 load(project, frame = true, thumbnail = true, onFail = { state.deleteProject(project) })
             }
         }
