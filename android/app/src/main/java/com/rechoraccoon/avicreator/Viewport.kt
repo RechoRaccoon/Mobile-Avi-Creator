@@ -7,13 +7,16 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.PI
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /**
  * The model view. Touch: the selected tool gets first say over one finger, otherwise one finger orbits;
- * pinch zooms and two fingers pan. Mouse: the left button goes to the tool, right drag or Alt + left drag
- * orbits, middle drag pans, the wheel zooms toward the cursor. Draws only when something changes.
+ * pinch zooms and two fingers pan. Mouse works like Substance 3D Painter (see [mouse]), and the wheel zooms
+ * toward the cursor. Draws only when something changes.
  */
 @SuppressLint("ViewConstructor")
 class Viewport(context: Context, private val state: AppState) : GLSurfaceView(context) {
@@ -26,8 +29,13 @@ class Viewport(context: Context, private val state: AppState) : GLSurfaceView(co
     /** The tool that owns the current one-finger or left-button press, if any. */
     private var toolPress: ToolInput? = null
 
-    private enum class Drag { NONE, ORBIT, PAN }
+    private enum class Drag { NONE, ORBIT, SNAP, PAN, ZOOM }
     private var mouseDrag = Drag.NONE
+
+    // Snapped orbit: the camera at the start of the drag and how far the mouse has moved since.
+    private var snapFrom: FloatArray? = null
+    private var snapX = 0f
+    private var snapY = 0f
 
     init {
         setEGLContextClientVersion(3)
@@ -81,16 +89,34 @@ class Viewport(context: Context, private val state: AppState) : GLSurfaceView(co
         return true
     }
 
+    /**
+     * Mouse navigation follows Substance 3D Painter: Alt + left orbits (with Shift it snaps every 90 degrees),
+     * Alt + middle, plain middle or Ctrl + Alt + left pans, Alt + right drags a zoom. Every other press goes to
+     * the selected tool, which reads the buttons itself.
+     */
     private fun mouse(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val b = e.buttonState
+                val left = b and MotionEvent.BUTTON_PRIMARY != 0
+                val middle = b and MotionEvent.BUTTON_TERTIARY != 0
+                val right = b and MotionEvent.BUTTON_SECONDARY != 0
+                val ctrl = e.isCtrlPressed || e.isMetaPressed
                 mouseDrag = when {
-                    b and MotionEvent.BUTTON_SECONDARY != 0 -> Drag.ORBIT
-                    b and MotionEvent.BUTTON_TERTIARY != 0 -> Drag.PAN
-                    e.isAltPressed -> Drag.ORBIT
-                    tool?.onPointer(e) == true -> { toolPress = tool; Drag.NONE }
-                    else -> Drag.ORBIT
+                    middle -> Drag.PAN
+                    e.isAltPressed && left && ctrl -> Drag.PAN
+                    e.isAltPressed && left && e.isShiftPressed -> Drag.SNAP
+                    e.isAltPressed && left -> Drag.ORBIT
+                    e.isAltPressed && right -> Drag.ZOOM
+                    else -> {
+                        if (tool?.onPointer(e) == true) toolPress = tool
+                        Drag.NONE
+                    }
+                }
+                if (mouseDrag == Drag.SNAP) {
+                    snapFrom = Core.getCamera()
+                    snapX = 0f
+                    snapY = 0f
                 }
                 lastX = e.x
                 lastY = e.y
@@ -102,7 +128,9 @@ class Viewport(context: Context, private val state: AppState) : GLSurfaceView(co
                 val dy = (e.y - lastY) / h
                 when (mouseDrag) {
                     Drag.ORBIT -> Core.orbit(dx, dy)
+                    Drag.SNAP -> snapOrbit(dx, dy)
                     Drag.PAN -> Core.pan(dx, dy)
+                    Drag.ZOOM -> Core.zoom(exp((dx - dy) * 3f))
                     Drag.NONE -> Unit
                 }
                 lastX = e.x
@@ -112,10 +140,25 @@ class Viewport(context: Context, private val state: AppState) : GLSurfaceView(co
                 toolPress?.onPointer(e)
                 toolPress = null
                 mouseDrag = Drag.NONE
+                snapFrom = null
             }
         }
         requestRender()
         return true
+    }
+
+    /** Orbits as usual, then rounds the view to the nearest 90 degrees around and up. */
+    private fun snapOrbit(dx: Float, dy: Float) {
+        val from = snapFrom ?: return
+        snapX += dx
+        snapY += dy
+        val quarter = (PI / 2).toFloat()
+        val yaw = from[0] - snapX * PI.toFloat()
+        val pitch = from[1] + snapY * PI.toFloat()
+        val cam = from.copyOf()
+        cam[0] = (yaw / quarter).roundToInt() * quarter
+        cam[1] = ((pitch / quarter).roundToInt() * quarter).coerceIn(-quarter + 0.01f, quarter - 0.01f)
+        Core.setCamera(cam)
     }
 
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {

@@ -10,11 +10,11 @@ import java.util.EnumMap
  */
 interface ToolInput {
     /**
-     * A single finger, a stylus, or the left mouse button on the model, in viewport pixels. Return true from
-     * ACTION_DOWN to own the press: the rest of it comes here, and a second finger sends ACTION_CANCEL before
-     * the camera takes over. Return false and the press moves the camera instead. With touch, returning false
-     * from a later ACTION_MOVE sends ACTION_CANCEL and hands the rest of the drag to the camera. Alt + left drag and the
-     * right and middle mouse buttons always move the camera and never come here.
+     * A single finger, a stylus, or a mouse press on the model, in viewport pixels. Mouse presses come with
+     * any button (read e.buttonState) except the camera's: the middle button and anything with Alt. Return true
+     * from ACTION_DOWN to own the press: the rest of it comes here, and a second finger sends ACTION_CANCEL
+     * before the camera takes over. Return false and a finger orbits instead, and a mouse press does nothing. With touch, returning false
+     * from a later ACTION_MOVE sends ACTION_CANCEL and hands the rest of the drag to the camera.
      */
     fun onPointer(e: MotionEvent): Boolean = false
 
