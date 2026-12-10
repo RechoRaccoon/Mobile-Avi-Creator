@@ -11,6 +11,9 @@ namespace avi {
 
 enum class Part { Object, Face, Edge, Point };
 
+// Modeling actions offered on the hold ring, in ring order.
+enum class Op { Extrude, Inset, Bevel, LoopCut, Merge, Delete };
+
 struct Pick {
     int object = -1;
     int id = -1;                 // face or point id
@@ -20,7 +23,7 @@ struct Pick {
 
 class Builder {
 public:
-    std::vector<Mesh> objects;
+    std::vector<PolyMesh> objects;
     Part part = Part::Object;
     bool mirror = false;
 
@@ -49,6 +52,27 @@ public:
     void rotate(const Vec3& axis, float radians);
     void scale(const Vec3& s);
 
+    // Actions that make sense for the current selection.
+    std::vector<Op> ops() const;
+
+    // A live edit: begin() remembers the scene, each set...() redoes the edit from there with a new amount,
+    // end() keeps it as one undo step and cancel() puts the scene back.
+    void begin();
+    void end();
+    void cancel();
+    bool editing() const { return editing_; }
+    void setMove(const Vec3& d);
+    void setRotate(const Vec3& axis, float radians);
+    void setScale(const Vec3& s);
+    void setExtrude(float distance, const Vec3& offset);  // faces go out by distance, edges by offset
+    void setInset(float amount);
+    void setBevel(float width, int segments);
+    void setLoopCut(int a, int b, float t);
+    void merge();
+    void remove();
+    // Average normal of the selected faces (or of the faces beside the selection), for extrude.
+    Vec3 normal() const;
+
     // Each edit is preceded by checkpoint() so undo can step back over it.
     void checkpoint();
     bool undo();
@@ -56,15 +80,20 @@ public:
 
 private:
     struct Snapshot {
-        std::vector<Mesh> objects;
+        std::vector<PolyMesh> objects;
         int active;
         std::vector<int> selected;
         std::vector<std::array<int, 2>> edges;
     };
     Snapshot snap() const;
-    std::vector<int> twins(const Mesh& m, const std::vector<int>& ids) const;
+    std::vector<int> twins(const PolyMesh& m, const std::vector<int>& ids) const;
     void restore(const Snapshot& s);
     std::vector<Snapshot> undo_, redo_;
+    Snapshot base_;
+    bool editing_ = false;
+    void fromBase();
+    std::vector<int> twinFaces(const PolyMesh& m, const std::vector<int>& faceIds) const;
+    std::vector<std::array<int, 2>> selectedEdges() const;
 };
 
 }  // namespace avi

@@ -12,11 +12,11 @@ using Vec3 = std::array<float, 3>;
 
 enum class Shape { Box, Plane, Cylinder, Sphere, Cone };
 
-struct Mesh {
+struct PolyMesh {
     std::vector<Vec3> points;
     std::vector<std::vector<int>> faces;  // point indices, counter-clockwise seen from outside
 
-    static Mesh make(Shape shape, int segments = 16);
+    static PolyMesh make(Shape shape, int segments = 16);
 
     // ---- queries
     Vec3 faceNormal(int f) const;
@@ -38,10 +38,15 @@ struct Mesh {
     std::vector<int> insetFaces(const std::vector<int>& faceIds, float amount);
     // Splits every face of the ring through the edge a-b at t (0..1 along a-b). Returns the new points.
     std::vector<int> loopCut(int a, int b, float t);
+    // Pulls the edges out into new faces. Returns the new points, moved by `offset`.
+    std::vector<int> extrudeEdges(const std::vector<std::array<int, 2>>& edges, const Vec3& offset);
+    // Rounds off edges that sit between two faces, `width` in from each side, with `segments` faces across.
+    void bevelEdges(const std::vector<std::array<int, 2>>& edges, float width, int segments);
     // Joins the points into one at their center.
     void merge(const std::vector<int>& pointIds);
     void deleteFaces(std::vector<int> faceIds);
     void deletePoints(const std::vector<int>& pointIds);
+    void deleteEdges(const std::vector<std::array<int, 2>>& edges);  // and the faces beside them
     // Copies every face to the other side of x = 0, sharing the points that sit on it.
     void mirrorX();
     // Removes points no face uses, renumbering faces.

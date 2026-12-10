@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -30,7 +31,7 @@ uint64_t edgeKey(int a, int b) {
 }
 
 // Undirected edge to the faces that use it.
-std::unordered_map<uint64_t, std::vector<int>> edgeFaces(const Mesh& m) {
+std::unordered_map<uint64_t, std::vector<int>> edgeFaces(const PolyMesh& m) {
     std::unordered_map<uint64_t, std::vector<int>> map;
     for (int f = 0; f < int(m.faces.size()); ++f) {
         const auto& p = m.faces[f];
@@ -53,7 +54,7 @@ bool hasEdge(const std::vector<int>& face, int a, int b) {
 }
 
 // Makes every face of a closed convex shape face away from its middle.
-void orientOutward(Mesh& m) {
+void orientOutward(PolyMesh& m) {
     Vec3 mid{0, 0, 0};
     for (const auto& p : m.points) mid = add(mid, p);
     mid = mul(mid, 1.0f / float(m.points.size()));
@@ -65,8 +66,8 @@ void orientOutward(Mesh& m) {
 
 // ------------------------------------------------------------------ shapes (1 unit across, centered on the origin)
 
-Mesh Mesh::make(Shape shape, int segments) {
-    Mesh m;
+PolyMesh PolyMesh::make(Shape shape, int segments) {
+    PolyMesh m;
     int n = std::max(3, segments);
     switch (shape) {
     case Shape::Box:
@@ -129,7 +130,7 @@ Mesh Mesh::make(Shape shape, int segments) {
 
 // ------------------------------------------------------------------ queries
 
-Vec3 Mesh::faceNormal(int f) const {
+Vec3 PolyMesh::faceNormal(int f) const {
     const auto& p = faces[f];
     Vec3 n{0, 0, 0};
     for (size_t i = 0; i < p.size(); ++i) {
@@ -142,16 +143,16 @@ Vec3 Mesh::faceNormal(int f) const {
     return normalize(n);
 }
 
-Vec3 Mesh::faceCenter(int f) const { return center(faces[f]); }
+Vec3 PolyMesh::faceCenter(int f) const { return center(faces[f]); }
 
-Vec3 Mesh::center(const std::vector<int>& ids) const {
+Vec3 PolyMesh::center(const std::vector<int>& ids) const {
     Vec3 c{0, 0, 0};
     if (ids.empty()) return c;
     for (int i : ids) c = add(c, points[i]);
     return mul(c, 1.0f / float(ids.size()));
 }
 
-std::vector<int> Mesh::pointsOfFaces(const std::vector<int>& faceIds) const {
+std::vector<int> PolyMesh::pointsOfFaces(const std::vector<int>& faceIds) const {
     std::vector<int> out;
     std::unordered_set<int> seen;
     for (int f : faceIds)
@@ -165,7 +166,7 @@ namespace {
 struct RingStep { int face, u, v; };  // the face, and the edge u-v the ring enters it through
 
 // Walks quads across opposite edges, starting in face f through edge u-v. Stops at a border, a non-quad or `stop`.
-std::vector<RingStep> walkRing(const Mesh& m, const std::unordered_map<uint64_t, std::vector<int>>& ef,
+std::vector<RingStep> walkRing(const PolyMesh& m, const std::unordered_map<uint64_t, std::vector<int>>& ef,
                                int f, int u, int v, int stop) {
     std::vector<RingStep> steps;
     while (f >= 0 && m.faces[f].size() == 4) {
@@ -188,7 +189,7 @@ std::vector<RingStep> walkRing(const Mesh& m, const std::unordered_map<uint64_t,
     return steps;
 }
 
-std::vector<RingStep> fullRing(const Mesh& m, int a, int b, bool* closed) {
+std::vector<RingStep> fullRing(const PolyMesh& m, int a, int b, bool* closed) {
     auto ef = edgeFaces(m);
     auto it = ef.find(edgeKey(a, b));
     *closed = false;
@@ -205,14 +206,14 @@ std::vector<RingStep> fullRing(const Mesh& m, int a, int b, bool* closed) {
 
 }  // namespace
 
-std::vector<int> Mesh::faceRing(int a, int b) const {
+std::vector<int> PolyMesh::faceRing(int a, int b) const {
     bool closed;
     std::vector<int> out;
     for (const auto& s : fullRing(*this, a, b, &closed)) out.push_back(s.face);
     return out;
 }
 
-std::vector<std::array<int, 2>> Mesh::edgeLoop(int a, int b) const {
+std::vector<std::array<int, 2>> PolyMesh::edgeLoop(int a, int b) const {
     // Faces around each point.
     std::vector<std::vector<int>> pointFaces(points.size());
     for (int f = 0; f < int(faces.size()); ++f)
@@ -252,11 +253,11 @@ std::vector<std::array<int, 2>> Mesh::edgeLoop(int a, int b) const {
 
 // ------------------------------------------------------------------ edits
 
-void Mesh::translate(const std::vector<int>& ids, const Vec3& d) {
+void PolyMesh::translate(const std::vector<int>& ids, const Vec3& d) {
     for (int i : ids) points[i] = add(points[i], d);
 }
 
-void Mesh::rotate(const std::vector<int>& ids, const Vec3& pivot, const Vec3& axis, float radians) {
+void PolyMesh::rotate(const std::vector<int>& ids, const Vec3& pivot, const Vec3& axis, float radians) {
     Vec3 k = normalize(axis);
     float c = std::cos(radians), s = std::sin(radians);
     for (int i : ids) {
@@ -266,14 +267,14 @@ void Mesh::rotate(const std::vector<int>& ids, const Vec3& pivot, const Vec3& ax
     }
 }
 
-void Mesh::scale(const std::vector<int>& ids, const Vec3& pivot, const Vec3& s) {
+void PolyMesh::scale(const std::vector<int>& ids, const Vec3& pivot, const Vec3& s) {
     for (int i : ids) {
         Vec3 v = sub(points[i], pivot);
         points[i] = add(pivot, {v[0] * s[0], v[1] * s[1], v[2] * s[2]});
     }
 }
 
-std::vector<int> Mesh::extrudeFaces(const std::vector<int>& faceIds, float distance) {
+std::vector<int> PolyMesh::extrudeFaces(const std::vector<int>& faceIds, float distance) {
     std::unordered_set<int> selected(faceIds.begin(), faceIds.end());
     // Count how many selected faces use each edge: the region's border edges are used once.
     std::unordered_map<uint64_t, int> uses;
@@ -302,7 +303,7 @@ std::vector<int> Mesh::extrudeFaces(const std::vector<int>& faceIds, float dista
     return faceIds;
 }
 
-std::vector<int> Mesh::insetFaces(const std::vector<int>& faceIds, float amount) {
+std::vector<int> PolyMesh::insetFaces(const std::vector<int>& faceIds, float amount) {
     amount = std::clamp(amount, 0.0f, 0.99f);
     for (int f : faceIds) {
         std::vector<int> outer = faces[f];
@@ -320,7 +321,7 @@ std::vector<int> Mesh::insetFaces(const std::vector<int>& faceIds, float amount)
     return faceIds;
 }
 
-std::vector<int> Mesh::loopCut(int a, int b, float t) {
+std::vector<int> PolyMesh::loopCut(int a, int b, float t) {
     bool closed;
     auto ring = fullRing(*this, a, b, &closed);
     if (ring.empty()) return {};
@@ -401,7 +402,163 @@ std::vector<int> Mesh::loopCut(int a, int b, float t) {
     return made;
 }
 
-void Mesh::merge(const std::vector<int>& ids) {
+std::vector<int> PolyMesh::extrudeEdges(const std::vector<std::array<int, 2>>& edges, const Vec3& offset) {
+    std::unordered_map<int, int> copy;
+    std::vector<int> made;
+    auto dup = [&](int p) {
+        auto [it, fresh] = copy.try_emplace(p, int(points.size()));
+        if (fresh) {
+            points.push_back(add(points[p], offset));
+            made.push_back(it->second);
+        }
+        return it->second;
+    };
+    for (const auto& e : edges) {
+        int a = e[0], b = e[1];
+        bool forward = false;
+        for (const auto& f : faces) {
+            int i = indexIn(f, a);
+            if (i >= 0 && f[(i + 1) % f.size()] == b) { forward = true; break; }
+        }
+        if (!forward) std::swap(a, b);  // the new face runs against the face that already has a->b
+        faces.push_back({b, a, dup(a), dup(b)});
+    }
+    return made;
+}
+
+void PolyMesh::bevelEdges(const std::vector<std::array<int, 2>>& edges, float width, int segments) {
+    auto ef = edgeFaces(*this);
+    std::unordered_set<uint64_t> bevel;
+    std::unordered_set<int> touched;
+    for (const auto& e : edges) {
+        auto it = ef.find(edgeKey(e[0], e[1]));
+        if (it == ef.end() || it->second.size() != 2) continue;
+        bevel.insert(edgeKey(e[0], e[1]));
+        touched.insert(e[0]);
+        touched.insert(e[1]);
+    }
+    if (bevel.empty() || width <= 0) return;
+    segments = std::clamp(segments, 1, 8);
+
+    // Keep the cut inside the shortest edge it touches, so faces never fold over.
+    float shortest = std::numeric_limits<float>::max();
+    for (const auto& f : faces)
+        for (size_t i = 0; i < f.size(); ++i) {
+            int a = f[i], b = f[(i + 1) % f.size()];
+            if (touched.count(a) || touched.count(b)) {
+                Vec3 d = sub(points[b], points[a]);
+                shortest = std::min(shortest, std::sqrt(dot(d, d)));
+            }
+        }
+    float w = std::min(width, shortest * 0.45f);
+    size_t oldCount = points.size();
+    auto dir = [&](int from, int to) { return normalize(sub(points[to], points[from])); };
+
+    std::unordered_map<uint64_t, int> slide;  // (v, x) as v<<32|x: the point w along v->x
+    auto slideAt = [&](int v, int x) {
+        uint64_t k = (uint64_t(uint32_t(v)) << 32) | uint32_t(x);
+        auto [it, fresh] = slide.try_emplace(k, int(points.size()));
+        if (fresh) points.push_back(add(points[v], mul(dir(v, x), w)));
+        return it->second;
+    };
+    // For each beveled edge a->b as a face runs it, the new points standing in for a and b in that face.
+    std::unordered_map<uint64_t, std::array<int, 2>> sides;
+    auto directed = [](int a, int b) { return (uint64_t(uint32_t(a)) << 32) | uint32_t(b); };
+
+    std::vector<std::vector<int>> rebuilt(faces.size());
+    for (size_t fi = 0; fi < faces.size(); ++fi) {
+        const auto& f = faces[fi];
+        size_t n = f.size();
+        std::vector<int> corner(n, -1);
+        auto& out = rebuilt[fi];
+        for (size_t i = 0; i < n; ++i) {
+            int v = f[i], p = f[(i + n - 1) % n], nx = f[(i + 1) % n];
+            if (!touched.count(v)) { out.push_back(v); corner[i] = v; continue; }
+            bool bp = bevel.count(edgeKey(p, v)) > 0, bn = bevel.count(edgeKey(v, nx)) > 0;
+            if (bp && bn) {
+                int c = int(points.size());
+                points.push_back(add(points[v], mul(add(dir(v, p), dir(v, nx)), w)));
+                out.push_back(c);
+                corner[i] = c;
+            } else if (bp) {
+                corner[i] = slideAt(v, nx);
+                out.push_back(corner[i]);
+            } else if (bn) {
+                corner[i] = slideAt(v, p);
+                out.push_back(corner[i]);
+            } else {
+                out.push_back(slideAt(v, p));
+                out.push_back(slideAt(v, nx));
+            }
+        }
+        for (size_t i = 0; i < n; ++i) {
+            int a = f[i], b = f[(i + 1) % n];
+            if (bevel.count(edgeKey(a, b))) sides[directed(a, b)] = {corner[i], corner[(i + 1) % n]};
+        }
+    }
+    faces.swap(rebuilt);
+
+    // A strip of faces along each beveled edge, curving around the old edge when there is more than one.
+    for (uint64_t key : bevel) {
+        int v = int(key >> 32), x = int(key & 0xffffffffu);
+        auto s1 = sides.find(directed(v, x)), s2 = sides.find(directed(x, v));
+        if (s1 == sides.end() || s2 == sides.end()) continue;
+        auto arc = [&](int a, int b, int around) {
+            std::vector<int> ids{a};
+            for (int k = 1; k < segments; ++k) {
+                float t = float(k) / float(segments);
+                Vec3 p = add(add(mul(points[a], (1 - t) * (1 - t)), mul(points[around], 2 * t * (1 - t))),
+                             mul(points[b], t * t));
+                ids.push_back(int(points.size()));
+                points.push_back(p);
+            }
+            ids.push_back(b);
+            return ids;
+        };
+        auto atV = arc(s1->second[0], s2->second[1], v);
+        auto atX = arc(s1->second[1], s2->second[0], x);
+        for (int k = 0; k < segments; ++k) faces.push_back({atX[k], atV[k], atV[k + 1], atX[k + 1]});
+    }
+
+    // Close the corners: new points' edges that only one face uses get a face on the other side.
+    std::unordered_map<uint64_t, int> used;
+    for (const auto& f : faces)
+        for (size_t i = 0; i < f.size(); ++i) ++used[directed(f[i], f[(i + 1) % f.size()])];
+    std::unordered_map<int, int> next;
+    for (const auto& f : faces)
+        for (size_t i = 0; i < f.size(); ++i) {
+            int a = f[i], b = f[(i + 1) % f.size()];
+            if (size_t(a) >= oldCount && size_t(b) >= oldCount && !used.count(directed(b, a))) next[b] = a;
+        }
+    while (!next.empty()) {
+        int start = next.begin()->first;
+        std::vector<int> loop{start};
+        int at = start;
+        bool closed = false;
+        for (size_t guard = 0, limit = next.size(); guard <= limit; ++guard) {
+            auto it = next.find(at);
+            if (it == next.end()) break;
+            at = it->second;
+            next.erase(it);
+            if (at == start) { closed = true; break; }
+            loop.push_back(at);
+        }
+        if (closed && loop.size() >= 3) faces.push_back(loop);
+    }
+    compact();
+}
+
+void PolyMesh::deleteEdges(const std::vector<std::array<int, 2>>& edges) {
+    std::unordered_set<uint64_t> gone;
+    for (const auto& e : edges) gone.insert(edgeKey(e[0], e[1]));
+    std::vector<int> ids;
+    for (int f = 0; f < int(faces.size()); ++f)
+        for (size_t i = 0; i < faces[f].size(); ++i)
+            if (gone.count(edgeKey(faces[f][i], faces[f][(i + 1) % faces[f].size()]))) { ids.push_back(f); break; }
+    deleteFaces(ids);
+}
+
+void PolyMesh::merge(const std::vector<int>& ids) {
     if (ids.size() < 2) return;
     int keep = ids[0];
     points[keep] = center(ids);
@@ -418,14 +575,14 @@ void Mesh::merge(const std::vector<int>& ids) {
     compact();
 }
 
-void Mesh::deleteFaces(std::vector<int> ids) {
+void PolyMesh::deleteFaces(std::vector<int> ids) {
     std::sort(ids.begin(), ids.end());
     ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
     for (auto it = ids.rbegin(); it != ids.rend(); ++it) faces.erase(faces.begin() + *it);
     compact();
 }
 
-void Mesh::deletePoints(const std::vector<int>& ids) {
+void PolyMesh::deletePoints(const std::vector<int>& ids) {
     std::unordered_set<int> gone(ids.begin(), ids.end());
     faces.erase(std::remove_if(faces.begin(), faces.end(),
                                [&](const std::vector<int>& f) {
@@ -436,7 +593,7 @@ void Mesh::deletePoints(const std::vector<int>& ids) {
     compact();
 }
 
-void Mesh::mirrorX() {
+void PolyMesh::mirrorX() {
     constexpr float kOnMiddle = 1e-4f;
     std::vector<int> twin(points.size());
     size_t count = points.size();
@@ -457,7 +614,7 @@ void Mesh::mirrorX() {
     }
 }
 
-void Mesh::compact() {
+void PolyMesh::compact() {
     std::vector<int> remap(points.size(), -1);
     for (const auto& f : faces) for (int p : f) remap[p] = 0;
     std::vector<Vec3> kept;
@@ -469,7 +626,7 @@ void Mesh::compact() {
 
 // ------------------------------------------------------------------ drawing
 
-void Mesh::triangulate(std::vector<float>& out, std::vector<int>& triangleFace) const {
+void PolyMesh::triangulate(std::vector<float>& out, std::vector<int>& triangleFace) const {
     out.clear();
     triangleFace.clear();
     for (int f = 0; f < int(faces.size()); ++f) {
