@@ -16,11 +16,17 @@ struct Texture {
     std::vector<uint8_t> rgba;  // width * height * 4
 };
 
+// Which faces a material hides, numbered like Unity's CullMode (a material's _Cull property).
+constexpr int kCullOff = 0;    // both sides drawn: the default, since avatar cards are often single sided
+constexpr int kCullFront = 1;
+constexpr int kCullBack = 2;
+
 // Drawn unlit: a textured material shows its texture exactly, an untextured one shows its flat color.
 struct Material {
     std::string name;
     float color[4] = {1.0f, 1.0f, 1.0f, 1.0f};  // RGBA as stored in the file
     int texture = -1;                             // index into Scene::textures, -1 for none
+    int cull = kCullOff;                          // set from Unity materials; other files draw both sides
 };
 
 // A run of triangles in Mesh::indices that share one material.

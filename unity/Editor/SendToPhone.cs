@@ -27,6 +27,7 @@ namespace MobileAviCreator
             var textureFiles = new List<string>();
             var materialTextures = new List<int>();
             var materialColors = new List<Color>();
+            var materialCulls = new List<int>();
             var layerInfo = new List<string>();  // visibility per layer, from the first texture that has layers
 
             int MaterialOf(Material m)
@@ -39,6 +40,7 @@ namespace MobileAviCreator
                 var tex = prop != null ? m.GetTexture(prop) : null;
                 manifest.materials.Add(new Mavi.MaterialInfo { id = Mavi.Id(m), name = m.name, property = prop ?? "" });
                 materialColors.Add(m.HasProperty("_Color") ? m.color : Color.white);
+                materialCulls.Add(CullOf(m));
                 int t = -1;
                 if (tex != null)
                 {
@@ -60,42 +62,38 @@ namespace MobileAviCreator
             foreach (var r in Mavi.Renderers(avatar))
             {
                 if (phoneMeshes != null && r.transform.IsChildOf(phoneMeshes)) continue;  // they go as builder.txt
-                var mesh = Capture(r, root, out Matrix4x4 toRoot);
+                Mesh mesh = null;
+                if (r is SkinnedMeshRenderer smr) mesh = smr.sharedMesh;
+                else if (r.TryGetComponent(out MeshFilter filter)) mesh = filter.sharedMesh;
                 if (mesh == null) continue;
-                try
+                var world = WorldPositions(r, mesh);
+                var toRoot = root.worldToLocalMatrix;
+                var o = new MeshOut { name = AnimationUtility.CalculateTransformPath(r.transform, root) };
+                var uv = mesh.uv;
+                o.positions = new Vector3[world.Length];
+                for (int i = 0; i < world.Length; i++)
                 {
-                    var o = new MeshOut { name = AnimationUtility.CalculateTransformPath(r.transform, root) };
-                    var v = mesh.vertices;
-                    var uv = mesh.uv;
-                    o.positions = new Vector3[v.Length];
-                    for (int i = 0; i < v.Length; i++)
-                    {
-                        var p = toRoot.MultiplyPoint3x4(v[i]);
-                        o.positions[i] = new Vector3(-p.x, p.y, p.z);
-                    }
-                    o.uvs = uv != null && uv.Length == v.Length ? uv : new Vector2[v.Length];
-                    var mats = r.sharedMaterials;
-                    for (int s = 0; s < mesh.subMeshCount; s++)
-                    {
-                        if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
-                        var tris = mesh.GetTriangles(s);
-                        for (int i = 0; i + 2 < tris.Length; i += 3) (tris[i + 1], tris[i + 2]) = (tris[i + 2], tris[i + 1]);
-                        int mat = MaterialOf(s < mats.Length ? mats[s] : null);
-                        o.parts.Add((mat, tris));
-                    }
-                    meshes.Add(o);
+                    var p = toRoot.MultiplyPoint3x4(world[i]);
+                    o.positions[i] = new Vector3(-p.x, p.y, p.z);
                 }
-                finally
+                o.uvs = uv != null && uv.Length == world.Length ? uv : new Vector2[world.Length];
+                var mats = r.sharedMaterials;
+                for (int s = 0; s < mesh.subMeshCount; s++)
                 {
-                    if (r is SkinnedMeshRenderer) UnityEngine.Object.DestroyImmediate(mesh);
+                    if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
+                    var tris = mesh.GetTriangles(s);
+                    for (int i = 0; i + 2 < tris.Length; i += 3) (tris[i + 1], tris[i + 2]) = (tris[i + 2], tris[i + 1]);
+                    int mat = MaterialOf(s < mats.Length ? mats[s] : null);
+                    o.parts.Add((mat, tris));
                 }
+                meshes.Add(o);
             }
 
             if (layerInfo.Count > 0) zip.PutText("layers/info.txt", string.Join("\n", layerInfo) + "\n");
             string builder = Mavi.BuilderTextPath(avatar.name);
             if (phoneMeshes != null && File.Exists(builder)) zip.Put("builder.txt", File.ReadAllBytes(builder));
 
-            zip.Put("scene.bin", WriteScene(textureFiles, manifest.materials, materialColors, materialTextures, meshes));
+            zip.Put("scene.bin", WriteScene(textureFiles, manifest.materials, materialColors, materialTextures, materialCulls, meshes));
             zip.PutText("manifest.json", JsonUtility.ToJson(manifest, true));
             zip.Save(path);
         }
@@ -109,25 +107,90 @@ namespace MobileAviCreator
         }
 
         /// <summary>
-        /// The renderer's mesh as drawn now (a skinned mesh in its current pose and blendshapes, in Unity's own vertex
-        /// order), and the matrix from its vertices to the avatar root. A skinned mesh is a new copy the caller destroys.
+        /// Every vertex where the renderer draws it now, in world space and Unity's own vertex order. A skinned mesh is
+        /// skinned here on the CPU the way Unity does it (blendshapes at their current weights, then each bone's
+        /// bindpose and current matrix, any number of bones per vertex), so the result never depends on how BakeMesh
+        /// treats the renderer's scale. A skinned mesh without bones, like a mesh renderer, follows its own transform.
         /// </summary>
-        static Mesh Capture(Renderer r, Transform root, out Matrix4x4 toRoot)
+        static Vector3[] WorldPositions(Renderer r, Mesh mesh)
         {
-            toRoot = Matrix4x4.identity;
-            var t = r.transform;
-            if (r is SkinnedMeshRenderer smr)
+            var v = mesh.vertices;
+            var smr = r as SkinnedMeshRenderer;
+            if (smr != null) ApplyBlendShapes(smr, mesh, v);
+
+            var bones = smr != null ? smr.bones : null;
+            var bindposes = mesh.bindposes;
+            var perVertex = mesh.GetBonesPerVertex();
+            var weights = mesh.GetAllBoneWeights();
+            bool skinned = bones != null && bones.Length > 0 && bindposes.Length > 0 && perVertex.Length == v.Length;
+            var self = r.transform.localToWorldMatrix;
+            if (!skinned)
             {
-                if (smr.sharedMesh == null) return null;
-                var baked = new Mesh { hideFlags = HideFlags.HideAndDontSave };
-                smr.BakeMesh(baked);  // without the renderer's own scale
-                toRoot = root.worldToLocalMatrix * Matrix4x4.TRS(t.position, t.rotation, Vector3.one);
-                return baked;
+                for (int i = 0; i < v.Length; i++) v[i] = self.MultiplyPoint3x4(v[i]);
+                return v;
             }
-            var filter = r.GetComponent<MeshFilter>();
-            if (filter == null || filter.sharedMesh == null) return null;
-            toRoot = root.worldToLocalMatrix * t.localToWorldMatrix;
-            return filter.sharedMesh;
+
+            var skin = new Matrix4x4[bindposes.Length];
+            for (int b = 0; b < skin.Length; b++)
+            {
+                var bone = b < bones.Length ? bones[b] : null;
+                skin[b] = bone != null ? bone.localToWorldMatrix * bindposes[b] : self;
+            }
+            int at = 0;
+            for (int i = 0; i < v.Length; i++)
+            {
+                int n = perVertex[i];
+                if (n == 0) { v[i] = self.MultiplyPoint3x4(v[i]); continue; }
+                Vector3 sum = Vector3.zero;
+                float total = 0;
+                for (int k = 0; k < n; k++)
+                {
+                    var w = weights[at + k];
+                    if (w.boneIndex < 0 || w.boneIndex >= skin.Length || w.weight <= 0) continue;
+                    sum += skin[w.boneIndex].MultiplyPoint3x4(v[i]) * w.weight;
+                    total += w.weight;
+                }
+                at += n;
+                v[i] = total > 0 ? sum / total : self.MultiplyPoint3x4(v[i]);
+            }
+            return v;
+        }
+
+        /// <summary>Adds each blendshape at the renderer's current weight, blending between frames the way Unity does.</summary>
+        static void ApplyBlendShapes(SkinnedMeshRenderer smr, Mesh mesh, Vector3[] v)
+        {
+            var lo = new Vector3[v.Length];
+            var hi = new Vector3[v.Length];
+            for (int s = 0; s < mesh.blendShapeCount; s++)
+            {
+                float w = smr.GetBlendShapeWeight(s);
+                int frames = mesh.GetBlendShapeFrameCount(s);
+                if (Mathf.Approximately(w, 0) || frames == 0) continue;
+                float first = mesh.GetBlendShapeFrameWeight(s, 0);
+                if (frames == 1 || w <= first)
+                {
+                    // Up to the first frame, the shape scales from nothing.
+                    mesh.GetBlendShapeFrameVertices(s, 0, hi, null, null);
+                    float t = Mathf.Abs(first) > 1e-5f ? w / first : 0;
+                    for (int i = 0; i < v.Length; i++) v[i] += hi[i] * t;
+                    continue;
+                }
+                int h = 1;
+                while (h < frames - 1 && mesh.GetBlendShapeFrameWeight(s, h) < w) h++;
+                float wl = mesh.GetBlendShapeFrameWeight(s, h - 1), wh = mesh.GetBlendShapeFrameWeight(s, h);
+                mesh.GetBlendShapeFrameVertices(s, h - 1, lo, null, null);
+                mesh.GetBlendShapeFrameVertices(s, h, hi, null, null);
+                float f = (w - wl) / Mathf.Max(wh - wl, 1e-5f);
+                for (int i = 0; i < v.Length; i++) v[i] += Vector3.LerpUnclamped(lo[i], hi[i], f);
+            }
+        }
+
+        /// <summary>Which faces the material hides, as Unity's CullMode: 0 none, 1 front, 2 back (most shaders' default).</summary>
+        static int CullOf(Material m)
+        {
+            foreach (string p in new[] { "_Cull", "_CullMode" })
+                if (m.HasProperty(p)) return Mathf.Clamp(Mathf.RoundToInt(m.GetFloat(p)), 0, 2);
+            return 2;
         }
 
         /// <summary>Adds a texture's picture (its bottom layer when it has layers) and its upper layers. Returns the file name.</summary>
@@ -193,18 +256,18 @@ namespace MobileAviCreator
         }
 
         /// <summary>
-        /// scene.bin, little-endian: "MAVS", version; textures (file); materials (name, rgba, texture);
+        /// scene.bin, little-endian: "MAVS", version; textures (file); materials (name, rgba, texture, cull);
         /// meshes (name, vertex count, xyz, uv, parts of (material, index count, indices)). Strings are a byte count and UTF-8.
         /// </summary>
         static byte[] WriteScene(List<string> textureFiles, List<Mavi.MaterialInfo> materials, List<Color> colors,
-            List<int> materialTextures, List<MeshOut> meshes)
+            List<int> materialTextures, List<int> culls, List<MeshOut> meshes)
         {
             var ms = new MemoryStream();
             using (var w = new BinaryWriter(ms, Encoding.UTF8, true))
             {
                 void Str(string s) { var b = Encoding.UTF8.GetBytes(s ?? ""); w.Write((uint)b.Length); w.Write(b); }
                 w.Write(Encoding.ASCII.GetBytes("MAVS"));
-                w.Write((uint)Mavi.Version);
+                w.Write((uint)Mavi.SceneVersion);
                 w.Write((uint)textureFiles.Count);
                 foreach (var f in textureFiles) Str(f);
                 w.Write((uint)materials.Count);
@@ -214,6 +277,7 @@ namespace MobileAviCreator
                     var c = colors[i];
                     w.Write(c.r); w.Write(c.g); w.Write(c.b); w.Write(c.a);
                     w.Write(materialTextures[i]);
+                    w.Write(culls[i]);
                 }
                 w.Write((uint)meshes.Count);
                 foreach (var m in meshes)
