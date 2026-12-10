@@ -23,7 +23,7 @@ object Ui {
     const val WHITE = 0xFFFFFFFF.toInt()
 }
 
-enum class Icon { MENU, SELECT, PAINT, POLYGON, MODEL, AVATAR, UNDO, REDO, SAVE, PLUS, HIDE }
+enum class Icon { MENU, SELECT, PAINT, POLYGON, MODEL, AVATAR, UNDO, REDO, SAVE, PLUS, HIDE, EYE, COLOR, LAYERS, TRASH }
 
 /** Icons drawn as strokes on a 24 unit grid. */
 object Icons {
@@ -83,6 +83,32 @@ object Icons {
                 path.moveTo(3f, 12f); path.quadTo(12f, 3.5f, 21f, 12f); path.quadTo(12f, 20.5f, 3f, 12f); path.close()
                 path.addCircle(12f, 12f, 3f, Path.Direction.CW)
                 line(4.5f, 19.5f, 19.5f, 4.5f)
+            }
+            Icon.EYE -> {
+                path.moveTo(3f, 12f); path.quadTo(12f, 3.5f, 21f, 12f); path.quadTo(12f, 20.5f, 3f, 12f); path.close()
+                path.addCircle(12f, 12f, 3f, Path.Direction.CW)
+            }
+            Icon.COLOR -> {
+                // A color wheel: a ring cut into six segments around a hub.
+                path.addCircle(12f, 12f, 8.5f, Path.Direction.CW)
+                path.addCircle(12f, 12f, 3f, Path.Direction.CW)
+                for (k in 0 until 6) {
+                    val a = Math.PI / 3.0 * k + Math.PI / 6.0
+                    val cs = Math.cos(a).toFloat()
+                    val sn = Math.sin(a).toFloat()
+                    line(12f + cs * 3f, 12f + sn * 3f, 12f + cs * 8.5f, 12f + sn * 8.5f)
+                }
+            }
+            Icon.LAYERS -> {
+                path.moveTo(12f, 4f); path.lineTo(20.5f, 8.5f); path.lineTo(12f, 13f); path.lineTo(3.5f, 8.5f); path.close()
+                path.moveTo(3.5f, 12.5f); path.lineTo(12f, 17f); path.lineTo(20.5f, 12.5f)
+                path.moveTo(3.5f, 16.5f); path.lineTo(12f, 21f); path.lineTo(20.5f, 16.5f)
+            }
+            Icon.TRASH -> {
+                line(4f, 6.5f, 20f, 6.5f)
+                path.moveTo(9.5f, 6.5f); path.lineTo(9.5f, 4f); path.lineTo(14.5f, 4f); path.lineTo(14.5f, 6.5f)
+                path.moveTo(6f, 6.5f); path.lineTo(7f, 20f); path.lineTo(17f, 20f); path.lineTo(18f, 6.5f)
+                line(10f, 10f, 10f, 16.5f); line(14f, 10f, 14f, 16.5f)
             }
             Icon.UNDO -> arrowBack(false)
             Icon.REDO -> arrowBack(true)

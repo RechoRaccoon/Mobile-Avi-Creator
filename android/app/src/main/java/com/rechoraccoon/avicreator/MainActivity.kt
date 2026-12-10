@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
@@ -21,6 +22,7 @@ class MainActivity : Activity(), Hud.Host {
     private lateinit var state: AppState
     private lateinit var viewport: Viewport
     private lateinit var hud: Hud
+    private lateinit var paint: PaintTool
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
@@ -29,12 +31,14 @@ class MainActivity : Activity(), Hud.Host {
         state = AppState(filesDir).also { it.load() }
         state.camera?.let { Core.setCamera(it) }
 
-        viewport = Viewport(this)
+        viewport = Viewport(this, state)
         hud = Hud(this, state, this)
+        paint = PaintTool(this, state, hud, viewport)
         val root = FrameLayout(this)
         root.setBackgroundColor(Ui.BLACK)
         root.addView(viewport)
         root.addView(hud)
+        root.addView(paint)
         setContentView(root)
 
         setUpSelection()
@@ -88,6 +92,7 @@ class MainActivity : Activity(), Hud.Host {
         io.execute {
             val ok = Core.loadModel(project.model.path)
             if (ok && frame) Core.frameModel()
+            if (ok) Core.paintLoad(project.paint.path)
             main.post {
                 if (!ok) {
                     if (state.project == project.id) state.project = null
@@ -101,6 +106,7 @@ class MainActivity : Activity(), Hud.Host {
         }
     }
 
+    /** A project's tile cover: the view at its last save. */
     private fun saveThumbnail(project: Project) {
         viewport.capture(THUMB) { bmp -> io.execute { writePng(bmp, project.thumbnail) } }
     }
@@ -167,19 +173,84 @@ class MainActivity : Activity(), Hud.Host {
         else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
+    // ------------------------------------------------------------------ keyboard
+
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (Input.keyGrab?.invoke(e) == true) return true
+        if (e.action == KeyEvent.ACTION_DOWN && shortcut(e)) return true
+        // Esc is ours alone, so it never falls back to the back key and leaves the app.
+        if (e.keyCode == KeyEvent.KEYCODE_ESCAPE) return true
+        return super.dispatchKeyEvent(e)
+    }
+
+    /** Shared shortcuts first, then the selected tool's keys. */
+    private fun shortcut(e: KeyEvent): Boolean {
+        val code = e.keyCode
+        if (code == KeyEvent.KEYCODE_ESCAPE) {
+            if (e.repeatCount == 0) escape()
+            return true
+        }
+        if (hud.isMenuOpen) return false
+
+        val ctrl = e.isCtrlPressed || e.isMetaPressed
+        if (ctrl && !e.isAltPressed) when (code) {
+            KeyEvent.KEYCODE_Z -> { if (e.isShiftPressed) onRedo() else onUndo(); return true }
+            KeyEvent.KEYCODE_Y -> { onRedo(); return true }
+            KeyEvent.KEYCODE_S -> { if (e.repeatCount == 0) hud.save(); return true }
+        }
+
+        // 1 to 5 pick tools in dock order.
+        val tools = Tool.values()
+        val index = code - KeyEvent.KEYCODE_1
+        if (!ctrl && !e.isAltPressed && !e.isShiftPressed && index in tools.indices) {
+            if (e.repeatCount == 0) setTool(tools[index])
+            return true
+        }
+
+        return Input.of(state.tool)?.onKey(code, e) == true
+    }
+
+    /** Esc closes the tool's popup or cancels what it is doing, otherwise goes back from the project list. */
+    private fun escape() {
+        if (!hud.isMenuOpen && Input.of(state.tool)?.onCancel() == true) {
+            viewport.requestRender()
+            hud.invalidate()
+            return
+        }
+        if (hud.isMenuOpen && state.project != null) hud.setMenu(false)
+    }
+
+    private fun setTool(tool: Tool) {
+        if (tool == state.tool) return
+        viewport.cancelPress()
+        state.tool = tool
+        hud.invalidate()
+    }
+
     // ------------------------------------------------------------------ Hud.Host
 
     override fun onUndo() {
-        if (Core.selectUndo()) { viewport.requestRender(); hud.invalidate() }
+        if (Core.undo()) changed()
     }
 
     override fun onRedo() {
-        if (Core.selectRedo()) { viewport.requestRender(); hud.invalidate() }
+        if (Core.redo()) changed()
+    }
+
+    private fun changed() {
+        viewport.requestRender()
+        paint.refresh()
+        hud.invalidate()
     }
 
     private fun saveAll(): Boolean {
         state.camera = Core.getCamera()
-        state.project?.let { id -> state.project(id)?.let { saveThumbnail(it) } }
+        state.project?.let { id ->
+            state.project(id)?.let { p ->
+                saveThumbnail(p)
+                io.execute { Core.paintSave(p.paint.path) }
+            }
+        }
         return state.save()
     }
 
@@ -188,7 +259,7 @@ class MainActivity : Activity(), Hud.Host {
     override fun onOpenProject(project: Project) {
         state.project = project.id
         hud.setMenu(false)
-        load(project, frame = true, thumbnail = !project.thumbnail.exists())
+        load(project, frame = true, thumbnail = false)
     }
 
     override fun onCreateProject() {
@@ -213,6 +284,7 @@ class MainActivity : Activity(), Hud.Host {
             main.post {
                 state.project = project.id
                 hud.setMenu(false)
+                // Creating a project is its first save, so its tile gets a cover straight away.
                 load(project, frame = true, thumbnail = true, onFail = { state.deleteProject(project) })
             }
         }

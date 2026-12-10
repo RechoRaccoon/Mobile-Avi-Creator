@@ -38,7 +38,8 @@ class SelectInput(private val kind: Int, private val view: GLSurfaceView) : Tool
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (mouse) {
-                    val how = if (e.isShiftPressed) Core.PRESS_TOGGLE else Core.PRESS_REPLACE
+                    val shift = e.metaState and KeyEvent.META_SHIFT_ON != 0
+                    val how = if (shift) Core.PRESS_TOGGLE else Core.PRESS_REPLACE
                     Core.selectPress(kind, how, nx(e.x), ny(e.y))
                     state = State.DRAGGING
                     changed()

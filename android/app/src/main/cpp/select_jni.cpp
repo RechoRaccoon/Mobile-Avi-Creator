@@ -8,6 +8,7 @@
 #include <mutex>
 #include <vector>
 
+#include "history.h"
 #include "renderer.h"
 #include "scene.h"
 #include "select_tool.h"
@@ -36,6 +37,8 @@ struct Service {
     EGLContext context = EGL_NO_CONTEXT;
 };
 
+void applyVisibility(Service& s);
+
 Service& service() {
     static Service* s = [] {
         auto* svc = new Service();
@@ -49,6 +52,20 @@ Service& service() {
             if (!svc->scene) return;
             svc->overlay.draw(vp, svc->geometry, svc->geometryVersion, svc->selection, svc->kind.load(),
                               svc->tool.hoverMesh(), svc->tool.hoverTriangle());
+        });
+        // Every selection change and hide is one step of the app's shared undo history.
+        svc->selection.setStepSink([svc](const avi::Selection::State& before, const avi::Selection::State& after) {
+            auto restore = [svc](const avi::Selection::State& state) {
+                std::lock_guard<std::mutex> l(svc->mutex);
+                svc->selection.restore(state);
+                svc->tool.clearHover();
+                applyVisibility(*svc);
+            };
+            avi::History::Step step;
+            step.undo = [restore, before] { restore(before); };
+            step.redo = [restore, after] { restore(after); };
+            step.bytes = before.bytes() + after.bytes();
+            avi::history().push(std::move(step));
         });
         return svc;
     }();
@@ -256,27 +273,4 @@ AVI_JNI(jboolean, anyMeshHidden)(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> l(s.mutex);
     sync(s);
     return s.selection.anyMeshHidden() ? JNI_TRUE : JNI_FALSE;
-}
-
-// Selection history. Returns false when there was nothing to undo / redo.
-AVI_JNI(jboolean, selectUndo)(JNIEnv*, jclass) {
-    Service& s = service();
-    std::lock_guard<std::mutex> l(s.mutex);
-    sync(s);
-    if (!s.selection.canUndo()) return JNI_FALSE;
-    s.selection.undo();
-    s.tool.clearHover();
-    applyVisibility(s);
-    return JNI_TRUE;
-}
-
-AVI_JNI(jboolean, selectRedo)(JNIEnv*, jclass) {
-    Service& s = service();
-    std::lock_guard<std::mutex> l(s.mutex);
-    sync(s);
-    if (!s.selection.canRedo()) return JNI_FALSE;
-    s.selection.redo();
-    s.tool.clearHover();
-    applyVisibility(s);
-    return JNI_TRUE;
 }

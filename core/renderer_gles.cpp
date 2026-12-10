@@ -134,17 +134,20 @@ void Renderer::draw() {
     std::shared_ptr<Scene> scene;
     std::vector<char> visible;
     std::vector<Overlay> overlays;
+    std::vector<BeforeDraw> beforeDraw;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         camera_.viewProjection(float(width_) / float(height_), vp);
         scene = scene_;
         visible = visible_;
         overlays = overlays_;
+        beforeDraw = beforeDraw_;
     }
     if (scene != drawn_) {
         drawn_ = scene;
         upload();
     }
+    for (BeforeDraw& hook : beforeDraw) hook(drawn_.get(), textures_);
 
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (drawn_) {
@@ -206,6 +209,11 @@ void Renderer::addOverlay(Overlay overlay) {
     overlays_.push_back(std::move(overlay));
 }
 
+void Renderer::addBeforeDraw(BeforeDraw hook) {
+    std::lock_guard<std::mutex> l(mutex_);
+    beforeDraw_.push_back(std::move(hook));
+}
+
 void Renderer::setScene(std::shared_ptr<Scene> scene) {
     std::lock_guard<std::mutex> l(mutex_);
     scene_ = std::move(scene);
@@ -243,6 +251,11 @@ void Renderer::frameScene() {
 void Renderer::orbit(float dx, float dy) { std::lock_guard<std::mutex> l(mutex_); camera_.orbit(dx, dy); }
 void Renderer::zoom(float scale) { std::lock_guard<std::mutex> l(mutex_); camera_.zoom(scale); }
 void Renderer::pan(float dx, float dy) { std::lock_guard<std::mutex> l(mutex_); camera_.pan(dx, dy); }
+void Renderer::zoomAt(float scale, float x, float y) {
+    std::lock_guard<std::mutex> l(mutex_);
+    float w = float(width_), h = float(height_);
+    camera_.zoomAt(scale, x / w * 2.0f - 1.0f, 1.0f - y / h * 2.0f, w / h);
+}
 CameraState Renderer::camera() { std::lock_guard<std::mutex> l(mutex_); return camera_.state; }
 void Renderer::setCamera(const CameraState& s) { std::lock_guard<std::mutex> l(mutex_); camera_.state = s; }
 void Renderer::viewProjection(float out[16]) {

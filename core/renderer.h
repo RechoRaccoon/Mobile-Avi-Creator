@@ -25,6 +25,10 @@ public:
     // Extra passes drawn after the model, in order, on the render thread, with the frame's view-projection.
     using Overlay = std::function<void(const float viewProjection[16])>;
     void addOverlay(Overlay overlay);
+    // Runs on the render thread before every frame, once the scene is on the GPU, with its GL textures (one per
+    // Scene::textures), so a tool can update them.
+    using BeforeDraw = std::function<void(const Scene* drawn, const std::vector<unsigned>& textures)>;
+    void addBeforeDraw(BeforeDraw hook);
 
     // Any thread. The scene is uploaded on the next draw.
     void setScene(std::shared_ptr<Scene> scene);
@@ -36,6 +40,8 @@ public:
     void orbit(float dx, float dy);
     void zoom(float scale);
     void pan(float dx, float dy);
+    // x, y: pixels from the view's top left.
+    void zoomAt(float scale, float x, float y);
     CameraState camera();
     void setCamera(const CameraState& s);
     void viewProjection(float out[16]);
@@ -58,6 +64,7 @@ private:
     std::vector<GpuMesh> meshes_;
     std::vector<unsigned> textures_;
     std::vector<Overlay> overlays_;
+    std::vector<BeforeDraw> beforeDraw_;
     unsigned program_ = 0;
     int uMvp_ = -1, uColor_ = -1, uUseTexture_ = -1, uTexture_ = -1;
 };

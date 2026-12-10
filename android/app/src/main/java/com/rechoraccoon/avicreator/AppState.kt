@@ -8,10 +8,12 @@ import java.util.UUID
 
 enum class Tool { SELECT, PAINT, POLYGON, MODEL, AVATAR }
 
-/** A project folder: project.json, the imported model.fbx, and thumb.png for its tile. */
+/** A project folder: project.json, the imported model.fbx, thumb.png for its tile, and paint.bin for its layers. */
 class Project(val id: String, val name: String, val dir: File) {
     val model get() = File(dir, "model.fbx")
     val thumbnail get() = File(dir, "thumb.png")
+    /** The painter's layers. */
+    val paint get() = File(dir, "paint.bin")
 }
 
 /** Everything the save button keeps, written to disk in one piece so a save is never half done. */

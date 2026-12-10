@@ -10,6 +10,8 @@ object Core {
     @JvmStatic external fun orbit(dx: Float, dy: Float)
     @JvmStatic external fun zoom(scale: Float)
     @JvmStatic external fun pan(dx: Float, dy: Float)
+    /** Zooms toward a point in viewport pixels, which stays under the cursor. */
+    @JvmStatic external fun zoomAt(scale: Float, x: Float, y: Float)
     /** Reads an FBX into the viewport. Slow for big files: call off the UI thread. */
     @JvmStatic external fun loadModel(path: String): Boolean
     @JvmStatic external fun clearModel()
@@ -20,6 +22,37 @@ object Core {
     /** [yaw, pitch, distance, targetX, targetY, targetZ] */
     @JvmStatic external fun getCamera(): FloatArray
     @JvmStatic external fun setCamera(camera: FloatArray)
+
+    // ---- painting (UI thread unless noted)
+
+    /** Starts a stroke at a viewport point. False when the point misses the model. */
+    @JvmStatic external fun paintBegin(x: Float, y: Float, width: Int, height: Int, argb: Int, radiusPx: Float): Boolean
+    @JvmStatic external fun paintMove(x: Float, y: Float)
+    @JvmStatic external fun paintEnd()
+    /** Takes the stroke in progress back. */
+    @JvmStatic external fun paintCancel()
+    /** Layers are numbered bottom first and span the whole model. */
+    @JvmStatic external fun layerCount(): Int
+    @JvmStatic external fun activeLayer(): Int
+    @JvmStatic external fun setActiveLayer(layer: Int)
+    @JvmStatic external fun layerVisible(layer: Int): Boolean
+    @JvmStatic external fun setLayerVisible(layer: Int, visible: Boolean)
+    @JvmStatic external fun addLayer()
+    @JvmStatic external fun deleteLayer(layer: Int)
+    @JvmStatic external fun moveLayer(from: Int, to: Int)
+    /** Goes up whenever layers or paint change. */
+    @JvmStatic external fun paintVersion(): Int
+    /** A size x size ARGB preview of a layer. */
+    @JvmStatic external fun layerThumbnail(layer: Int, size: Int): IntArray?
+    /** Any thread. Makes the model just loaded paintable and puts back its saved layers. */
+    @JvmStatic external fun paintLoad(path: String): Boolean
+    /** Any thread. */
+    @JvmStatic external fun paintSave(path: String): Boolean
+
+    // ---- history shared by every tool
+
+    @JvmStatic external fun undo(): Boolean
+    @JvmStatic external fun redo(): Boolean
 
     // Select and Polygon tools. kind: SELECT_MESHES or SELECT_POLYGONS; x, y from 0 to 1, top left first.
     const val SELECT_NONE = 0
@@ -43,7 +76,4 @@ object Core {
     @JvmStatic external fun unhideAllMeshes()
     @JvmStatic external fun anyMeshSelected(): Boolean
     @JvmStatic external fun anyMeshHidden(): Boolean
-    /** Selection history; false when there was nothing to undo / redo. */
-    @JvmStatic external fun selectUndo(): Boolean
-    @JvmStatic external fun selectRedo(): Boolean
 }
