@@ -166,11 +166,18 @@ void Renderer::draw() {
                 if (tex) glBindTexture(GL_TEXTURE_2D, tex);
                 static const float kWhite[4] = {1, 1, 1, 1};
                 glUniform4fv(uColor_, 1, mat ? mat->color : kWhite);
+                int cull = mat ? mat->cull : kCullOff;
+                if (cull == kCullOff) glDisable(GL_CULL_FACE);
+                else {
+                    glEnable(GL_CULL_FACE);
+                    glCullFace(cull == kCullFront ? GL_FRONT : GL_BACK);
+                }
                 glDrawElements(GL_TRIANGLES, GLsizei(part.indexCount), GL_UNSIGNED_INT,
                                reinterpret_cast<void*>(size_t(part.firstIndex) * sizeof(uint32_t)));
             }
         }
         glBindVertexArray(0);
+        glDisable(GL_CULL_FACE);  // overlays draw both sides
     }
     for (Overlay& o : overlays) o(vp);
 }

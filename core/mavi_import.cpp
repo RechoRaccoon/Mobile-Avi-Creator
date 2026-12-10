@@ -2,7 +2,7 @@
 // the textures beside it. Meshes keep Unity's vertex order, so edits can be mapped back onto the original meshes.
 //
 // scene.bin, little-endian: "MAVS", u32 version; u32 texture count, each a file name; u32 material count, each
-// name, rgba floats, i32 texture; u32 mesh count, each name, u32 vertex count, xyz floats, uv floats, u32 part
+// name, rgba floats, i32 texture, and from version 2 i32 cull (Unity's CullMode); u32 mesh count, each name, u32 vertex count, xyz floats, uv floats, u32 part
 // count, each i32 material, u32 index count, u32 indices. Strings are a u32 byte count and UTF-8.
 // Positions are already in the phone's right-handed space (x negated, triangles reversed by the Unity side).
 #include <algorithm>
@@ -16,7 +16,7 @@
 namespace avi {
 namespace {
 
-constexpr uint32_t kVersion = 1;
+constexpr uint32_t kVersion = 2;
 
 bool readFile(const std::string& path, std::vector<uint8_t>& out) {
     FILE* f = std::fopen(path.c_str(), "rb");
@@ -76,7 +76,8 @@ std::shared_ptr<Scene> loadMavi(const std::string& path, std::string* error) {
     char magic[4] = {};
     r.bytes(magic, 4);
     if (!r.ok() || std::memcmp(magic, "MAVS", 4) != 0) return fail("not a Mobile Avi Creator scene");
-    if (r.u32() > kVersion) return fail("scene from a newer version");
+    uint32_t version = r.u32();
+    if (version > kVersion) return fail("scene from a newer version");
 
     auto scene = std::make_shared<Scene>();
     resetBounds(*scene);
@@ -103,6 +104,10 @@ std::shared_ptr<Scene> loadMavi(const std::string& path, std::string* error) {
         for (float& c : m.color) c = r.f32();
         m.texture = r.i32();
         if (m.texture < -1 || m.texture >= int(scene->textures.size())) m.texture = -1;
+        if (version >= 2) {
+            int cull = r.i32();
+            m.cull = cull == kCullFront || cull == kCullBack ? cull : kCullOff;
+        }
         scene->materials.push_back(std::move(m));
     }
 

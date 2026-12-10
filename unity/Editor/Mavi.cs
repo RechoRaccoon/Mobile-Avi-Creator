@@ -30,6 +30,7 @@ namespace MobileAviCreator
     static class Mavi
     {
         public const int Version = 1;
+        public const int SceneVersion = 2;  // 2: materials carry their cull mode
         public const string Extension = "mavi";
         public const string OutputRoot = "Assets/Mobile Avi Creator";
         public const string PhoneMeshesName = "Phone Meshes";
