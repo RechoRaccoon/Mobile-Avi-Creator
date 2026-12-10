@@ -22,6 +22,7 @@ class MainActivity : Activity(), Hud.Host {
     private lateinit var state: AppState
     private lateinit var viewport: Viewport
     private lateinit var hud: Hud
+    private lateinit var paint: PaintTool
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
@@ -32,10 +33,12 @@ class MainActivity : Activity(), Hud.Host {
 
         viewport = Viewport(this, state)
         hud = Hud(this, state, this)
+        paint = PaintTool(this, state, hud, viewport)
         val root = FrameLayout(this)
         root.setBackgroundColor(Ui.BLACK)
         root.addView(viewport)
         root.addView(hud)
+        root.addView(paint)
         setContentView(root)
 
         goFullscreen()
@@ -62,6 +65,7 @@ class MainActivity : Activity(), Hud.Host {
         io.execute {
             val ok = Core.loadModel(project.model.path)
             if (ok && frame) Core.frameModel()
+            if (ok) Core.paintLoad(project.paint.path)
             main.post {
                 if (!ok) {
                     if (state.project == project.id) state.project = null
@@ -198,13 +202,27 @@ class MainActivity : Activity(), Hud.Host {
 
     // ------------------------------------------------------------------ Hud.Host
 
-    override fun onUndo() = Unit  // nothing is undoable until editing tools exist
+    override fun onUndo() {
+        if (Core.undo()) changed()
+    }
 
-    override fun onRedo() = Unit
+    override fun onRedo() {
+        if (Core.redo()) changed()
+    }
+
+    private fun changed() {
+        viewport.requestRender()
+        paint.refresh()
+    }
 
     private fun saveAll(): Boolean {
         state.camera = Core.getCamera()
-        state.project?.let { id -> state.project(id)?.let { saveThumbnail(it) } }
+        state.project?.let { id ->
+            state.project(id)?.let { p ->
+                saveThumbnail(p)
+                io.execute { Core.paintSave(p.paint.path) }
+            }
+        }
         return state.save()
     }
 
