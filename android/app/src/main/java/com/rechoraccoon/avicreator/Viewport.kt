@@ -4,19 +4,39 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.opengl.GLSurfaceView
+import android.view.InputDevice
 import android.view.MotionEvent
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.PI
+import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
-/** The model view. One finger orbits, pinch zooms, two fingers pan. Draws only when something changes. */
+/**
+ * The model view. Touch: the selected tool gets first say over one finger, otherwise one finger orbits;
+ * pinch zooms and two fingers pan. Mouse works like Substance 3D Painter (see [mouse]), and the wheel zooms
+ * toward the cursor. Draws only when something changes.
+ */
 @SuppressLint("ViewConstructor")
-class Viewport(context: Context) : GLSurfaceView(context) {
+class Viewport(context: Context, private val state: AppState) : GLSurfaceView(context) {
 
     private var lastX = 0f
     private var lastY = 0f
     private var lastSpan = 0f
     private var lastCount = 0
+
+    /** The tool that owns the current one-finger or left-button press, if any. */
+    private var toolPress: ToolInput? = null
+
+    private enum class Drag { NONE, ORBIT, SNAP, PAN, ZOOM }
+    private var mouseDrag = Drag.NONE
+
+    // Snapped orbit: the camera at the start of the drag and how far the mouse has moved since.
+    private var snapFrom: FloatArray? = null
+    private var snapX = 0f
+    private var snapY = 0f
 
     init {
         setEGLContextClientVersion(3)
@@ -42,9 +62,160 @@ class Viewport(context: Context) : GLSurfaceView(context) {
         val square = Bitmap.createBitmap(frame, (w - side) / 2, (h - side) / 2, side, side)
         onDone(Bitmap.createScaledBitmap(square, size, size, true))
     }
+    private val tool get() = Input.of(state.tool)
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) return mouse(e)
+
+        // A press the tool took stays with it until a second finger lands that the tool doesn't claim.
+        toolPress?.let { t ->
+            if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN && t.onMultiTouch(e)) return true
+            if (e.actionMasked != MotionEvent.ACTION_POINTER_DOWN) {
+                val used = t.onPointer(e)
+                // A tool may hand a drag to the camera by declining a move, for example once a tap turns into an orbit.
+                if (!used && e.actionMasked == MotionEvent.ACTION_MOVE) {
+                    cancel(t, e)
+                    lastCount = -1  // this move only measures, so the view doesn't jump
+                    camera(e)
+                    return true
+                }
+                if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) toolPress = null
+                requestRender()
+                return true
+            }
+            cancel(t, e)
+            camera(e)
+            return true
+        }
+        val claimed = when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> tool?.onPointer(e) == true
+            MotionEvent.ACTION_POINTER_DOWN -> tool?.onMultiTouch(e) == true
+            else -> false
+        }
+        if (claimed) {
+            toolPress = tool
+            requestRender()
+            return true
+        }
+        camera(e)
+        return true
+    }
+
+    /**
+     * Mouse navigation follows Substance 3D Painter: Alt + left orbits (with Shift it snaps every 90 degrees),
+     * Alt + middle, plain middle or Ctrl + Alt + left pans, Alt + right drags a zoom. Every other press goes to
+     * the selected tool, which reads the buttons itself.
+     */
+    private fun mouse(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val b = e.buttonState
+                val left = b and MotionEvent.BUTTON_PRIMARY != 0
+                val middle = b and MotionEvent.BUTTON_TERTIARY != 0
+                val right = b and MotionEvent.BUTTON_SECONDARY != 0
+                val ctrl = e.isCtrlPressed || e.isMetaPressed
+                mouseDrag = when {
+                    middle -> Drag.PAN
+                    e.isAltPressed && left && ctrl -> Drag.PAN
+                    e.isAltPressed && left && e.isShiftPressed -> Drag.SNAP
+                    e.isAltPressed && left -> Drag.ORBIT
+                    e.isAltPressed && right -> Drag.ZOOM
+                    else -> {
+                        if (tool?.onPointer(e) == true) toolPress = tool
+                        Drag.NONE
+                    }
+                }
+                if (mouseDrag == Drag.SNAP) {
+                    snapFrom = Core.getCamera()
+                    snapX = 0f
+                    snapY = 0f
+                }
+                lastX = e.x
+                lastY = e.y
+            }
+            MotionEvent.ACTION_MOVE -> {
+                toolPress?.onPointer(e)
+                val h = height.toFloat().coerceAtLeast(1f)
+                val dx = (e.x - lastX) / h
+                val dy = (e.y - lastY) / h
+                when (mouseDrag) {
+                    Drag.ORBIT -> Core.orbit(dx, dy)
+                    Drag.SNAP -> snapOrbit(dx, dy)
+                    Drag.PAN -> Core.pan(dx, dy)
+                    Drag.ZOOM -> Core.zoom(exp((dx - dy) * 3f))
+                    Drag.NONE -> Unit
+                }
+                lastX = e.x
+                lastY = e.y
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                toolPress?.onPointer(e)
+                toolPress = null
+                mouseDrag = Drag.NONE
+                snapFrom = null
+            }
+        }
+        requestRender()
+        return true
+    }
+
+    /** Orbits as usual, then rounds the view to the nearest 90 degrees around and up. */
+    private fun snapOrbit(dx: Float, dy: Float) {
+        val from = snapFrom ?: return
+        snapX += dx
+        snapY += dy
+        val quarter = (PI / 2).toFloat()
+        val yaw = from[0] - snapX * PI.toFloat()
+        val pitch = from[1] + snapY * PI.toFloat()
+        val cam = from.copyOf()
+        cam[0] = (yaw / quarter).roundToInt() * quarter
+        cam[1] = ((pitch / quarter).roundToInt() * quarter).coerceIn(-quarter + 0.01f, quarter - 0.01f)
+        Core.setCamera(cam)
+    }
+
+    override fun onGenericMotionEvent(e: MotionEvent): Boolean {
+        if (!e.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return super.onGenericMotionEvent(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_SCROLL -> {
+                val v = e.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                if (v != 0f) {
+                    Core.zoomAt(1.15f.pow(v), e.x, e.y)
+                    requestRender()
+                }
+            }
+            MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_ENTER -> {
+                tool?.onHover(e.x, e.y)
+                requestRender()
+            }
+            // Take the buttons, so a right click is never read as the back key.
+            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> Unit
+            else -> return super.onGenericMotionEvent(e)
+        }
+        return true
+    }
+
+    /** Ends the tool's press and hands the fingers to the camera. */
+    private fun cancel(t: ToolInput, e: MotionEvent) {
+        val c = MotionEvent.obtain(e)
+        c.action = MotionEvent.ACTION_CANCEL
+        t.onPointer(c)
+        c.recycle()
+        toolPress = null
+    }
+
+    /** Drops any press in progress, for example when the tool changes mid-drag. */
+    fun cancelPress() {
+        val t = toolPress ?: return
+        val now = android.os.SystemClock.uptimeMillis()
+        val c = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, lastX, lastY, 0)
+        t.onPointer(c)
+        c.recycle()
+        toolPress = null
+        requestRender()
+    }
+
+    private fun camera(e: MotionEvent) {
         val count = e.pointerCount
         var cx = 0f
         var cy = 0f
@@ -77,6 +248,5 @@ class Viewport(context: Context) : GLSurfaceView(context) {
             MotionEvent.ACTION_POINTER_UP -> -1  // the next move only re-measures
             else -> count
         }
-        return true
     }
 }

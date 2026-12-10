@@ -17,6 +17,8 @@ object Core {
     @JvmStatic external fun frameModel()
     /** The last frame as [width, height, ARGB pixels...], rows top first. GL thread, right after draw(). */
     @JvmStatic external fun snapshot(): IntArray?
+    /** Zooms toward a point in viewport pixels, which stays under the cursor. */
+    @JvmStatic external fun zoomAt(scale: Float, x: Float, y: Float)
     /** [yaw, pitch, distance, targetX, targetY, targetZ] */
     @JvmStatic external fun getCamera(): FloatArray
     @JvmStatic external fun setCamera(camera: FloatArray)
