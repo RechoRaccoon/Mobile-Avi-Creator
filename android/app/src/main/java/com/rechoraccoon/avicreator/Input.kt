@@ -18,6 +18,13 @@ interface ToolInput {
      */
     fun onPointer(e: MotionEvent): Boolean = false
 
+    /**
+     * A second (or later) finger landing, ACTION_POINTER_DOWN, whether or not this tool owns the press. Return true
+     * to keep or take the gesture: every later event of it, up to ACTION_UP, then goes to [onPointer]. Return false
+     * and the fingers move the camera.
+     */
+    fun onMultiTouch(e: MotionEvent): Boolean = false
+
     /** The mouse moving over the model with no button down. */
     fun onHover(x: Float, y: Float) {}
 

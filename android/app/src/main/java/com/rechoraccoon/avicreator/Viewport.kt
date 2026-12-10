@@ -47,8 +47,9 @@ class Viewport(context: Context, private val state: AppState) : GLSurfaceView(co
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) return mouse(e)
 
-        // A press the tool took stays with it until a second finger lands.
+        // A press the tool took stays with it until a second finger lands that the tool doesn't claim.
         toolPress?.let { t ->
+            if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN && t.onMultiTouch(e)) return true
             if (e.actionMasked != MotionEvent.ACTION_POINTER_DOWN) {
                 val used = t.onPointer(e)
                 // A tool may hand a drag to the camera by declining a move, for example once a tap turns into an orbit.
@@ -63,8 +64,15 @@ class Viewport(context: Context, private val state: AppState) : GLSurfaceView(co
                 return true
             }
             cancel(t, e)
+            camera(e)
+            return true
         }
-        if (e.actionMasked == MotionEvent.ACTION_DOWN && tool?.onPointer(e) == true) {
+        val claimed = when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> tool?.onPointer(e) == true
+            MotionEvent.ACTION_POINTER_DOWN -> tool?.onMultiTouch(e) == true
+            else -> false
+        }
+        if (claimed) {
             toolPress = tool
             requestRender()
             return true
