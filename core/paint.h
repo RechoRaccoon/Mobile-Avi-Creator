@@ -39,6 +39,10 @@ struct PixelRect {
     void add(const PixelRect& r);
 };
 
+// The nearest surface under a screen point, and its normal facing the camera. For the brush cursor.
+bool pickSurface(const std::vector<PaintSurface>& surfaces, const PaintView& view, float x, float y,
+                 float point[3], float normal[3]);
+
 class Painter {
 public:
     // Undo steps go into the app's shared history.
@@ -71,9 +75,9 @@ public:
     // ---- strokes
 
     // Starts a stroke at a screen point. False when the point misses the model (the stroke doesn't start).
-    // radiusPx is the brush radius on screen; it becomes a fixed size on the model for the whole stroke.
+    // radius is the brush radius on the model, in world units, so the paint is the same size at any zoom.
     bool beginStroke(const std::vector<PaintSurface>& surfaces, const PaintView& view, float x, float y,
-                     uint32_t rgba, float radiusPx);
+                     uint32_t rgba, float radius);
     void strokeTo(float x, float y);
     // Keeps the paint and records one undo step.
     void endStroke();
