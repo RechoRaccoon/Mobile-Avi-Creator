@@ -16,6 +16,8 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class MainActivity : Activity(), Hud.Host {
 
@@ -26,6 +28,9 @@ class MainActivity : Activity(), Hud.Host {
     private lateinit var builder: BuilderTool
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
+    /** A .mavi file built for Unity, waiting for the user to pick where it goes. */
+    private var pendingExport: File? = null
+    private var exporting = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,7 +102,8 @@ class MainActivity : Activity(), Hud.Host {
         io.execute {
             val ok = Core.loadModel(project.model.path)
             if (ok && frame) Core.frameModel()
-            if (ok) Core.paintLoad(project.paint.path)
+            // A project from Unity starts with the layers Unity sent, until it has its own save.
+            if (ok && !Core.paintLoad(project.paint.path) && project.fromUnity) Core.paintImportLayers(project.dir.path)
             main.post {
                 if (!ok) {
                     if (state.project == project.id) state.project = null
@@ -105,10 +111,58 @@ class MainActivity : Activity(), Hud.Host {
                     hud.setMenu(true)
                     return@post
                 }
+                setAvatarButtons(project)
                 viewport.requestRender()
                 if (thumbnail) saveThumbnail(project)
             }
         }
+    }
+
+    /** Avatar tool: a project that came from Unity gets a button that sends it back. */
+    private fun setAvatarButtons(project: Project) {
+        hud.setToolButtons(Tool.AVATAR,
+            if (project.fromUnity) listOf(ToolButton(Icon.SEND, onTap = { sendToUnity(project) })) else emptyList())
+    }
+
+    /** Saves, packs the paint and builder meshes into a .mavi file, then asks where to put it. */
+    private fun sendToUnity(project: Project) {
+        if (exporting) return
+        exporting = true
+        saveAll()
+        io.execute {  // after the save's own writes, which are queued on the same thread
+            val file = runCatching { packForUnity(project) }.getOrNull()
+            main.post {
+                exporting = false
+                if (file == null) return@post
+                pendingExport = file
+                val pick = Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/octet-stream")
+                    .putExtra(Intent.EXTRA_TITLE, "${project.name}.mavi")
+                @Suppress("DEPRECATION")
+                runCatching { startActivityForResult(pick, SAVE_MAVI) }
+            }
+        }
+    }
+
+    /** What Unity's Receive from Phone reads: manifest.json, builder.txt and paint/. IO thread. */
+    private fun packForUnity(project: Project): File {
+        val paintDir = File(cacheDir, "mavi-paint")
+        paintDir.deleteRecursively()
+        if (!Core.paintExport(paintDir.path)) error("paint")
+        val out = File(cacheDir, "send.mavi")
+        ZipOutputStream(out.outputStream().buffered()).use { zip ->
+            fun add(name: String, file: File) {
+                zip.putNextEntry(ZipEntry(name))
+                file.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+            add("manifest.json", File(project.dir, "manifest.json"))
+            builderFile(project).takeIf { it.exists() }?.let { add("builder.txt", it) }
+            paintDir.listFiles()?.sortedBy { it.name }?.forEach { add("paint/" + it.name, it) }
+        }
+        paintDir.deleteRecursively()
+        return out
     }
 
     /** A project's tile cover: the view at its last save. */
@@ -293,6 +347,18 @@ class MainActivity : Activity(), Hud.Host {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == SAVE_MAVI) {
+            val file = pendingExport ?: return
+            pendingExport = null
+            val uri = data?.data
+            io.execute {
+                if (resultCode == RESULT_OK && uri != null) runCatching {
+                    contentResolver.openOutputStream(uri, "wt")?.use { out -> file.inputStream().use { it.copyTo(out) } }
+                }
+                file.delete()
+            }
+            return
+        }
         if (requestCode != PICK_MODEL || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         io.execute {
@@ -318,7 +384,8 @@ class MainActivity : Activity(), Hud.Host {
 
     private companion object {
         const val PICK_MODEL = 1
-        val MODEL_TYPES = setOf("fbx", "blend", "unitypackage")
+        const val SAVE_MAVI = 2
+        val MODEL_TYPES = setOf("fbx", "blend", "unitypackage", "mavi")
         const val THUMB = 512
     }
 }

@@ -57,6 +57,10 @@ object Core {
     @JvmStatic external fun paintLoad(path: String): Boolean
     /** Any thread. */
     @JvmStatic external fun paintSave(path: String): Boolean
+    /** Any thread, after paintLoad. Puts back the layers a .mavi file brought from Unity (its layers folder). */
+    @JvmStatic external fun paintImportLayers(folder: String): Boolean
+    /** Any thread. Writes the paint for Unity into a folder: the changed textures and their layers as PNGs. */
+    @JvmStatic external fun paintExport(folder: String): Boolean
 
     // ---- history shared by every tool
 

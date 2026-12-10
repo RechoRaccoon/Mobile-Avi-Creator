@@ -15,6 +15,8 @@ add_library(avicore SHARED
     ${CORE}/fbx_import.cpp
     ${CORE}/blend_import.cpp
     ${CORE}/unitypackage_import.cpp
+    ${CORE}/mavi_import.cpp
+    ${CORE}/png.cpp
     ${CORE}/scene_build.cpp
     ${CORE}/decompress.cpp
     ${CORE}/third_party/zstddeclib.c

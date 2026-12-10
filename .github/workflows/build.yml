@@ -4,6 +4,7 @@ name: Build
 on:
   push:
     branches: [main]
+    paths-ignore: [unity/**, .github/workflows/unity.yml, .github/scripts/**]
   workflow_dispatch:
 
 permissions:

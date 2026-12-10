@@ -5,16 +5,22 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <sys/stat.h>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
 
 #include "camera.h"
+#include "png.h"
 #include "history.h"
 #include "paint.h"
 #include "renderer.h"
 #include "scene.h"
+#include "third_party/stb_image.h"
 
 namespace avi {
 Renderer& renderer();
@@ -33,6 +39,7 @@ struct PaintScene {
     std::vector<std::vector<float>> uvs;            // per mesh, v flipped to the painter's rows
     std::vector<std::vector<uint8_t>> selection;    // per mesh, for the stroke in progress
     std::vector<unsigned> uploaded;                 // GL textures last written, to notice a new context
+    size_t modelTextures = 0;                       // textures from the model; flat-color ones come after
 };
 
 avi::Painter& painter() {
@@ -92,6 +99,7 @@ bool prepare() {
     painter().reset();
     avi::history().clear();
     if (!s) return false;
+    ps.modelTextures = s->textures.size();
 
     std::vector<char> flat(s->materials.size(), 0);
     bool anyFlat = false;
@@ -324,4 +332,113 @@ AVI_JNI(jboolean, paintLoad)(JNIEnv* env, jclass, jstring jpath) {
     bool ok = painter().load(c);
     env->ReleaseStringUTFChars(jpath, c);
     return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+// ---- exchange with Unity (.mavi files). Any thread.
+
+namespace {
+
+std::string jstr(JNIEnv* env, jstring s) {
+    const char* c = env->GetStringUTFChars(s, nullptr);
+    std::string out(c);
+    env->ReleaseStringUTFChars(s, c);
+    return out;
+}
+
+bool readBytes(const std::string& path, std::vector<uint8_t>& out) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    return true;
+}
+
+bool writeBytes(const std::string& path, const std::vector<uint8_t>& data) {
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+    return bool(f);
+}
+
+bool anyPaint(const std::vector<uint8_t>& px) {
+    for (size_t i = 3; i < px.size(); i += 4)
+        if (px[i]) return true;
+    return false;
+}
+
+}  // namespace
+
+// Puts back the layers a .mavi file brought from Unity: layers/info.txt (one line per layer, 1 visible) and
+// layers/{k}_{t}.png for layer k on texture t. The bottom layer is the textures themselves. Call after paintLoad.
+AVI_JNI(jboolean, paintImportLayers)(JNIEnv* env, jclass, jstring jfolder) {
+    if (!prepare()) return JNI_FALSE;
+    std::string folder = jstr(env, jfolder) + "/layers/";
+    std::ifstream info(folder + "info.txt");
+    if (!info) return JNI_FALSE;
+    std::vector<bool> visible;
+    std::string line;
+    while (std::getline(info, line))
+        if (line.find_first_not_of(" \r\t") != std::string::npos) visible.push_back(line.find('0') == std::string::npos);
+    if (visible.size() < 2) return JNI_FALSE;
+
+    avi::Painter& p = painter();
+    int textures = p.textureCount();
+    std::vector<std::vector<std::vector<uint8_t>>> images(visible.size() - 1, std::vector<std::vector<uint8_t>>(textures));
+    for (size_t k = 1; k < visible.size(); k++)
+        for (int t = 0; t < textures; t++) {
+            std::vector<uint8_t> bytes;
+            if (!readBytes(folder + std::to_string(k) + "_" + std::to_string(t) + ".png", bytes)) continue;
+            int w = 0, h = 0, comp = 0;
+            stbi_uc* px = stbi_load_from_memory(bytes.data(), int(bytes.size()), &w, &h, &comp, 4);
+            if (!px) continue;
+            if (w == p.textureWidth(t) && h == p.textureHeight(t)) images[k - 1][t].assign(px, px + size_t(w) * h * 4);
+            stbi_image_free(px);
+        }
+    p.importLayers(visible, images);
+    return JNI_TRUE;
+}
+
+// Writes the paint for Unity into a folder: textures.txt (per texture "model-texture material changed", -1 for
+// none), info.txt (per layer, 1 visible), and for each changed texture {t}.png (as it looks) and {k}_{t}.png per layer.
+AVI_JNI(jboolean, paintExport)(JNIEnv* env, jclass, jstring jfolder) {
+    if (!prepare()) return JNI_FALSE;
+    std::string folder = jstr(env, jfolder) + "/";
+    mkdir(folder.c_str(), 0700);
+    std::shared_ptr<avi::Scene> s;
+    size_t model;
+    {
+        PaintScene& ps = paintScene();
+        std::lock_guard<std::mutex> lock(ps.mutex);
+        s = ps.scene;
+        model = ps.modelTextures;
+    }
+    if (!s) return JNI_FALSE;
+    avi::Painter& p = painter();
+    int layers = p.layerCount();
+    int textures = p.textureCount();
+
+    std::ostringstream info, list;
+    for (int k = 0; k < layers; k++) info << (p.layerVisible(k) ? 1 : 0) << '\n';
+    for (int t = 0; t < textures; t++) {
+        int material = -1;
+        for (size_t m = 0; m < s->materials.size(); m++)
+            if (s->materials[m].texture == t) { material = int(m); break; }
+        bool changed = !p.layerVisible(0);
+        std::vector<uint8_t> base = p.layerImage(0, t);
+        if (t < int(s->textures.size()) && base != s->textures[t].rgba) changed = true;
+        for (int k = 1; k < layers && !changed; k++) changed = anyPaint(p.layerImage(k, t));
+        list << (size_t(t) < model ? t : -1) << ' ' << material << ' ' << (changed ? 1 : 0) << '\n';
+        if (!changed) continue;
+
+        int w = p.textureWidth(t), h = p.textureHeight(t);
+        std::vector<uint8_t> composite = p.compositeImage(t);
+        if (!writeBytes(folder + std::to_string(t) + ".png", avi::encodePng(w, h, composite.data()))) return JNI_FALSE;
+        for (int k = 0; k < layers; k++) {
+            std::vector<uint8_t> px = k == 0 ? std::move(base) : p.layerImage(k, t);
+            if (px.empty() || (k > 0 && !anyPaint(px))) continue;
+            if (!writeBytes(folder + std::to_string(k) + "_" + std::to_string(t) + ".png", avi::encodePng(w, h, px.data())))
+                return JNI_FALSE;
+        }
+    }
+    std::string i = info.str(), l = list.str();
+    return writeBytes(folder + "info.txt", {i.begin(), i.end()}) && writeBytes(folder + "textures.txt", {l.begin(), l.end()})
+        ? JNI_TRUE : JNI_FALSE;
 }
