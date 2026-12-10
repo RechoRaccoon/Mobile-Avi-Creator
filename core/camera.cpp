@@ -41,7 +41,7 @@ void Camera::orbit(float dx, float dy) {
 
 void Camera::zoom(float scale) {
     if (scale <= 0.0f) return;
-    state.distance = std::clamp(state.distance / scale, 0.05f, 100.0f);
+    state.distance = std::clamp(state.distance / scale, 0.01f, 5000.0f);
 }
 
 void Camera::pan(float dx, float dy) {

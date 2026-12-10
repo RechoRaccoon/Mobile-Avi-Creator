@@ -3,10 +3,16 @@ package com.rechoraccoon.avicreator
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.InputStream
+import java.util.UUID
 
 enum class Tool { SELECT, PAINT, POLYGON, MODEL, AVATAR }
 
-class Project(val id: String, val name: String)
+/** A project folder: project.json, the imported model.fbx, and thumb.png for its tile. */
+class Project(val id: String, val name: String, val dir: File) {
+    val model get() = File(dir, "model.fbx")
+    val thumbnail get() = File(dir, "thumb.png")
+}
 
 /** Everything the save button keeps, written to disk in one piece so a save is never half done. */
 class AppState(private val dir: File) {
@@ -22,9 +28,27 @@ class AppState(private val dir: File) {
         val folders = projectsDir.listFiles { f -> f.isDirectory } ?: return emptyList()
         return folders.sortedByDescending { it.lastModified() }.map { f ->
             val name = runCatching { JSONObject(File(f, "project.json").readText()).optString("name") }.getOrNull()
-            Project(f.name, if (name.isNullOrEmpty()) f.name else name)
+            Project(f.name, if (name.isNullOrEmpty()) f.name else name, f)
         }
     }
+
+    fun project(id: String): Project? = projects().firstOrNull { it.id == id }
+
+    /** Copies an FBX into a new project folder. Returns null if anything fails, leaving nothing behind. */
+    fun createProject(name: String, fbx: InputStream): Project? {
+        val id = UUID.randomUUID().toString()
+        val dir = File(projectsDir, id)
+        val project = Project(id, name, dir)
+        val ok = runCatching {
+            dir.mkdirs()
+            fbx.use { input -> project.model.outputStream().use { out -> input.copyTo(out); out.fd.sync() } }
+            writeAtomic(File(dir, "project.json"), JSONObject().put("version", 1).put("name", name).toString(2)) || error("write")
+        }.isSuccess
+        if (!ok) { dir.deleteRecursively(); return null }
+        return project
+    }
+
+    fun deleteProject(project: Project) { project.dir.deleteRecursively() }
 
     fun load() {
         val json = runCatching { JSONObject(file.readText()) }.getOrNull() ?: return

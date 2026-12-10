@@ -2,20 +2,35 @@ package com.rechoraccoon.avicreator
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Typeface
-import android.text.TextPaint
-import android.text.TextUtils
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.abs
+import kotlin.math.ceil
 
 /**
- * All of the app's UI, drawn on top of the model: the main menu button (top left), undo, redo and save
- * (top right), the tool dock (bottom), and the main menu's project list. Touches that miss the UI fall
- * through to the viewport.
+ * A button a tool puts in the bottom right corner while it is selected. Several buttons of one tool sit side
+ * by side in one panel.
+ */
+class ToolButton(
+    val icon: Icon,
+    val onTap: () -> Unit,
+    /** Press and hold. Null when holding does nothing beyond a tap. */
+    val onHold: (() -> Unit)? = null,
+    /** Drawn filled while true, like a selected tool. */
+    val isOn: () -> Boolean = { false },
+)
+
+/**
+ * All of the app's UI, drawn on top of the model. In the editor: the main menu button (top left), undo, redo
+ * and save (top right), the tool dock (bottom left) and the selected tool's buttons (bottom right). The main
+ * menu is a two column grid of project tiles ending in a plus tile. Touches that miss the UI fall through to
+ * the viewport.
  */
 @SuppressLint("ViewConstructor")
 class Hud(context: Context, private val state: AppState, private val host: Host) : View(context) {
@@ -25,6 +40,7 @@ class Hud(context: Context, private val state: AppState, private val host: Host)
         fun onRedo()
         fun onSave(): Boolean
         fun onOpenProject(project: Project)
+        fun onCreateProject()
     }
 
     private sealed class Target {
@@ -33,8 +49,10 @@ class Hud(context: Context, private val state: AppState, private val host: Host)
         object Undo : Target()
         object Redo : Target()
         object Save : Target()
-        class Row(val index: Int) : Target()
-        object List : Target()
+        class ToolButtonItem(val index: Int) : Target()
+        class Tile(val index: Int) : Target()
+        object Create : Target()
+        object Grid : Target()
     }
 
     private val d = resources.displayMetrics.density
@@ -45,11 +63,19 @@ class Hud(context: Context, private val state: AppState, private val host: Host)
     var insetRight = 0f
     var insetBottom = 0f
 
+    /** Set by a tool whose popup needs the space, such as the painter's color popup. */
+    var dockHidden = false
+        set(v) { field = v; invalidate() }
+
+    private val toolButtons = HashMap<Tool, List<ToolButton>>()
+
     private var menuOpen = false
     private var projects: List<Project> = emptyList()
+    private val thumbnails = HashMap<String, Bitmap?>()
     private var scroll = 0f
 
     private var pressed: Target? = null
+    private var held = false
     private var downX = 0f
     private var downY = 0f
     private var lastY = 0f
@@ -59,10 +85,9 @@ class Hud(context: Context, private val state: AppState, private val host: Host)
     private val panelFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.BLACK; style = Paint.Style.FILL }
     private val panelLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.WHITE; style = Paint.Style.STROKE }
     private val itemFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.WHITE; style = Paint.Style.FILL }
-    private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.DEFAULT
-        textSize = 16f * resources.displayMetrics.scaledDensity
-    }
+    private val itemLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.WHITE; style = Paint.Style.STROKE }
+    private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val clip = Path()
 
     private val tools = listOf(
         Tool.SELECT to Icon.SELECT,
@@ -72,6 +97,35 @@ class Hud(context: Context, private val state: AppState, private val host: Host)
         Tool.AVATAR to Icon.AVATAR,
     )
     private val actions = listOf(Icon.UNDO, Icon.REDO, Icon.SAVE)
+
+    private val holdCheck = Runnable {
+        val p = pressed as? Target.ToolButtonItem ?: return@Runnable
+        if (scrolling) return@Runnable
+        val b = currentToolButtons().getOrNull(p.index) ?: return@Runnable
+        val hold = b.onHold ?: return@Runnable
+        held = true
+        hold()
+        invalidate()
+    }
+
+    // ------------------------------------------------------------------ tool buttons
+
+    /** What a tool shows in the bottom right corner while it is selected. An empty list shows nothing. */
+    fun setToolButtons(tool: Tool, buttons: List<ToolButton>) {
+        toolButtons[tool] = buttons
+        invalidate()
+    }
+
+    private fun currentToolButtons(): List<ToolButton> = toolButtons[state.tool].orEmpty()
+
+    /** The panel holding the selected tool's buttons, for anchoring its popups. Null when it has none. */
+    fun toolButtonPanel(): RectF? {
+        val n = currentToolButtons().size
+        if (n == 0) return null
+        val r = width - insetRight - dp(Ui.MARGIN)
+        val b = height - insetBottom - dp(Ui.MARGIN)
+        return RectF(r - dp(Ui.PAD * 2 + Ui.ITEM * n), b - dp(Ui.PANEL), r, b)
+    }
 
     // ------------------------------------------------------------------ layout
 
@@ -86,10 +140,9 @@ class Hud(context: Context, private val state: AppState, private val host: Host)
     }
 
     private fun dockPanel(): RectF {
-        val w = dp(Ui.PAD * 2 + Ui.ITEM * tools.size)
-        val cx = (insetLeft + width - insetRight) / 2f
+        val l = insetLeft + dp(Ui.MARGIN)
         val b = height - insetBottom - dp(Ui.MARGIN)
-        return RectF(cx - w / 2f, b - dp(Ui.PANEL), cx + w / 2f, b)
+        return RectF(l, b - dp(Ui.PANEL), l + dp(Ui.PAD * 2 + Ui.ITEM * tools.size), b)
     }
 
     private fun itemInRow(panel: RectF, i: Int): RectF {
@@ -104,17 +157,22 @@ class Hud(context: Context, private val state: AppState, private val host: Host)
         return RectF(l, t, l + dp(Ui.ITEM), t + dp(Ui.ITEM))
     }
 
-    private fun listTop() = menuPanel().bottom + dp(Ui.MARGIN)
+    private fun gridTop() = insetTop + dp(Ui.MARGIN)
 
-    private fun row(i: Int): RectF {
-        val t = listTop() + i * (dp(Ui.PANEL) + dp(Ui.MARGIN)) - scroll
-        return RectF(insetLeft + dp(Ui.MARGIN), t, width - insetRight - dp(Ui.MARGIN), t + dp(Ui.PANEL))
+    private fun tileSize() = (width - insetLeft - insetRight - dp(Ui.MARGIN) * 3) / 2f
+
+    /** Tile i of the grid; the plus tile is the one after the last project. */
+    private fun tile(i: Int): RectF {
+        val s = tileSize()
+        val l = insetLeft + dp(Ui.MARGIN) + (i % 2) * (s + dp(Ui.MARGIN))
+        val t = gridTop() + (i / 2) * (s + dp(Ui.MARGIN)) - scroll
+        return RectF(l, t, l + s, t + s)
     }
 
     private fun maxScroll(): Float {
-        if (projects.isEmpty()) return 0f
-        val content = projects.size * (dp(Ui.PANEL) + dp(Ui.MARGIN))
-        val room = height - insetBottom - listTop()
+        val rows = ceil((projects.size + 1) / 2f)
+        val content = rows * (tileSize() + dp(Ui.MARGIN)) + dp(Ui.MARGIN)
+        val room = height - insetBottom - insetTop
         return (content - room).coerceAtLeast(0f)
     }
 
@@ -122,31 +180,13 @@ class Hud(context: Context, private val state: AppState, private val host: Host)
 
     override fun onDraw(c: Canvas) {
         if (menuOpen) {
-            c.drawColor(Ui.BLACK)
-            c.save()
-            c.clipRect(0f, listTop() - dp(Ui.MARGIN) / 2f, width.toFloat(), height.toFloat())
-            for (i in projects.indices) {
-                val r = row(i)
-                if (r.bottom < 0f || r.top > height) continue
-                val current = projects[i].id == state.project
-                val down = (pressed as? Target.Row)?.index == i && !scrolling
-                panel(c, r)
-                val inner = RectF(r.left + dp(Ui.PAD), r.top + dp(Ui.PAD), r.right - dp(Ui.PAD), r.bottom - dp(Ui.PAD))
-                if (current || down) c.drawRoundRect(inner, dp(Ui.INNER), dp(Ui.INNER), itemFill)
-                text.color = if (current || down) Ui.BLACK else Ui.WHITE
-                // Text starts where the menu icon starts, so the left edges line up.
-                val x = inner.left + dp(Ui.ITEM) / 4f
-                val name = TextUtils.ellipsize(projects[i].name, text, inner.right - x - dp(Ui.ITEM) / 4f, TextUtils.TruncateAt.END)
-                val y = inner.centerY() - (text.descent() + text.ascent()) / 2f
-                c.drawText(name, 0, name.length, x, y, text)
-            }
-            c.restore()
+            drawGrid(c)
+            return
         }
 
         val menu = menuPanel()
         panel(c, menu)
-        item(c, itemInRow(menu, 0), Icon.MENU, menuOpen || pressed == Target.Menu)
-        if (menuOpen) return
+        item(c, itemInRow(menu, 0), Icon.MENU, pressed == Target.Menu)
 
         val act = actionPanel()
         panel(c, act)
@@ -154,12 +194,67 @@ class Hud(context: Context, private val state: AppState, private val host: Host)
         item(c, itemInColumn(act, 1), Icon.REDO, pressed == Target.Redo)
         item(c, itemInColumn(act, 2), Icon.SAVE, pressed == Target.Save || flashSave)
 
-        val dock = dockPanel()
-        panel(c, dock)
-        tools.forEachIndexed { i, (tool, icon) ->
-            val down = (pressed as? Target.ToolItem)?.tool == tool
-            item(c, itemInRow(dock, i), icon, state.tool == tool || down)
+        if (!dockHidden) {
+            val dock = dockPanel()
+            panel(c, dock)
+            tools.forEachIndexed { i, (tool, icon) ->
+                val down = (pressed as? Target.ToolItem)?.tool == tool
+                item(c, itemInRow(dock, i), icon, state.tool == tool || down)
+            }
         }
+
+        toolButtonPanel()?.let { p ->
+            panel(c, p)
+            currentToolButtons().forEachIndexed { i, b ->
+                val down = (pressed as? Target.ToolButtonItem)?.index == i
+                item(c, itemInRow(p, i), b.icon, b.isOn() || down)
+            }
+        }
+    }
+
+    private fun drawGrid(c: Canvas) {
+        c.drawColor(Ui.BLACK)
+        for (i in 0..projects.size) {
+            val r = tile(i)
+            if (r.bottom < 0f || r.top > height) continue
+            panel(c, r)
+            val inner = RectF(r.left + dp(Ui.PAD), r.top + dp(Ui.PAD), r.right - dp(Ui.PAD), r.bottom - dp(Ui.PAD))
+            val down = !scrolling && when (val p = pressed) {
+                is Target.Tile -> p.index == i
+                Target.Create -> i == projects.size
+                else -> false
+            }
+            if (i == projects.size) {
+                if (down) c.drawRoundRect(inner, dp(Ui.INNER), dp(Ui.INNER), itemFill)
+                val box = RectF(inner.centerX() - dp(Ui.ITEM) / 2f, inner.centerY() - dp(Ui.ITEM) / 2f,
+                    inner.centerX() + dp(Ui.ITEM) / 2f, inner.centerY() + dp(Ui.ITEM) / 2f)
+                Icons.draw(c, Icon.PLUS, box, if (down) Ui.BLACK else Ui.WHITE)
+                continue
+            }
+            thumbnail(projects[i])?.let { bmp ->
+                c.save()
+                clip.reset()
+                clip.addRoundRect(inner, dp(Ui.INNER), dp(Ui.INNER), Path.Direction.CW)
+                c.clipPath(clip)
+                // Cover the tile, cropping the longer side.
+                val scale = maxOf(inner.width() / bmp.width, inner.height() / bmp.height)
+                val w = bmp.width * scale
+                val h = bmp.height * scale
+                c.drawBitmap(bmp, null, RectF(inner.centerX() - w / 2f, inner.centerY() - h / 2f,
+                    inner.centerX() + w / 2f, inner.centerY() + h / 2f), imagePaint)
+                c.restore()
+            }
+            if (down) {
+                itemLine.strokeWidth = dp(Ui.STROKE) * 2f
+                val half = itemLine.strokeWidth / 2f
+                c.drawRoundRect(RectF(inner.left + half, inner.top + half, inner.right - half, inner.bottom - half),
+                    dp(Ui.INNER) - half, dp(Ui.INNER) - half, itemLine)
+            }
+        }
+    }
+
+    private fun thumbnail(p: Project): Bitmap? = thumbnails.getOrPut(p.id) {
+        if (p.thumbnail.exists()) runCatching { BitmapFactory.decodeFile(p.thumbnail.path) }.getOrNull() else null
     }
 
     private fun panel(c: Canvas, r: RectF) {
@@ -179,14 +274,13 @@ class Hud(context: Context, private val state: AppState, private val host: Host)
     // ------------------------------------------------------------------ touch
 
     private fun hit(x: Float, y: Float): Target? {
-        val menu = menuPanel()
-        if (menu.contains(x, y)) return Target.Menu
         if (menuOpen) {
-            if (y >= listTop() - dp(Ui.MARGIN) / 2f) {
-                for (i in projects.indices) if (row(i).contains(x, y)) return Target.Row(i)
+            for (i in 0..projects.size) {
+                if (tile(i).contains(x, y)) return if (i == projects.size) Target.Create else Target.Tile(i)
             }
-            return Target.List
+            return Target.Grid
         }
+        if (menuPanel().contains(x, y)) return Target.Menu
         val act = actionPanel()
         if (act.contains(x, y)) {
             return when (((y - act.top - dp(Ui.PAD)) / dp(Ui.ITEM)).toInt().coerceIn(0, 2)) {
@@ -195,10 +289,18 @@ class Hud(context: Context, private val state: AppState, private val host: Host)
                 else -> Target.Save
             }
         }
-        val dock = dockPanel()
-        if (dock.contains(x, y)) {
-            val i = ((x - dock.left - dp(Ui.PAD)) / dp(Ui.ITEM)).toInt().coerceIn(0, tools.size - 1)
-            return Target.ToolItem(tools[i].first)
+        if (!dockHidden) {
+            val dock = dockPanel()
+            if (dock.contains(x, y)) {
+                val i = ((x - dock.left - dp(Ui.PAD)) / dp(Ui.ITEM)).toInt().coerceIn(0, tools.size - 1)
+                return Target.ToolItem(tools[i].first)
+            }
+        }
+        toolButtonPanel()?.let { p ->
+            if (p.contains(x, y)) {
+                val n = currentToolButtons().size
+                return Target.ToolButtonItem(((x - p.left - dp(Ui.PAD)) / dp(Ui.ITEM)).toInt().coerceIn(0, n - 1))
+            }
         }
         return null
     }
@@ -210,52 +312,61 @@ class Hud(context: Context, private val state: AppState, private val host: Host)
                 pressed = hit(e.x, e.y) ?: return false
                 downX = e.x; downY = e.y; lastY = e.y
                 scrolling = false
+                held = false
+                if (pressed is Target.ToolButtonItem) postDelayed(holdCheck, HOLD_MS)
                 invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
                 val p = pressed ?: return true
-                if (menuOpen && (p is Target.Row || p is Target.List)) {
+                if (menuOpen) {
                     if (!scrolling && abs(e.y - downY) > dp(8f)) scrolling = true
                     if (scrolling) {
                         scroll = (scroll - (e.y - lastY)).coerceIn(0f, maxScroll())
                         invalidate()
                     }
+                } else if (p is Target.ToolButtonItem && !same(p, hit(e.x, e.y))) {
+                    removeCallbacks(holdCheck)
                 }
                 lastY = e.y
             }
             MotionEvent.ACTION_UP -> {
+                removeCallbacks(holdCheck)
                 val p = pressed
                 pressed = null
-                if (p != null && !scrolling) {
-                    val now = hit(e.x, e.y)
-                    if (same(p, now)) activate(p)
+                if (p != null && !scrolling && !held) {
+                    if (same(p, hit(e.x, e.y))) activate(p)
                 }
                 scrolling = false
+                held = false
                 invalidate()
             }
-            MotionEvent.ACTION_CANCEL -> { pressed = null; scrolling = false; invalidate() }
+            MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(holdCheck)
+                pressed = null; scrolling = false; held = false
+                invalidate()
+            }
         }
         return true
     }
 
     private fun same(a: Target, b: Target?): Boolean = when (a) {
         is Target.ToolItem -> b is Target.ToolItem && b.tool == a.tool
-        is Target.Row -> b is Target.Row && b.index == a.index
+        is Target.Tile -> b is Target.Tile && b.index == a.index
+        is Target.ToolButtonItem -> b is Target.ToolButtonItem && b.index == a.index
         else -> a == b
     }
 
     private fun activate(t: Target) {
         when (t) {
-            Target.Menu -> setMenu(!menuOpen)
+            Target.Menu -> setMenu(true)
             is Target.ToolItem -> state.tool = t.tool
             Target.Undo -> host.onUndo()
             Target.Redo -> host.onRedo()
             Target.Save -> save()
-            is Target.Row -> projects.getOrNull(t.index)?.let {
-                host.onOpenProject(it)
-                setMenu(false)
-            }
-            Target.List -> Unit
+            is Target.ToolButtonItem -> currentToolButtons().getOrNull(t.index)?.onTap?.invoke()
+            is Target.Tile -> projects.getOrNull(t.index)?.let { host.onOpenProject(it) }
+            Target.Create -> host.onCreateProject()
+            Target.Grid -> Unit
         }
     }
 
@@ -271,10 +382,15 @@ class Hud(context: Context, private val state: AppState, private val host: Host)
         menuOpen = open
         if (open) {
             projects = state.projects()
+            thumbnails.clear()
             scroll = 0f
         }
         invalidate()
     }
 
     val isMenuOpen get() = menuOpen
+
+    private companion object {
+        const val HOLD_MS = 500L
+    }
 }

@@ -2,6 +2,7 @@ package com.rechoraccoon.avicreator
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.opengl.GLSurfaceView
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -50,6 +51,19 @@ class Viewport(context: Context, private val state: AppState) : GLSurfaceView(co
     }
 
     private val tool get() = Input.of(state.tool)
+
+    /** Draws a frame and hands back a square crop of its middle, for a project tile. Called back on the GL thread. */
+    fun capture(size: Int, onDone: (Bitmap) -> Unit) = queueEvent {
+        Core.draw()
+        val a = Core.snapshot() ?: return@queueEvent
+        val w = a[0]
+        val h = a[1]
+        if (w <= 0 || h <= 0) return@queueEvent
+        val frame = Bitmap.createBitmap(a, 2, w, w, h, Bitmap.Config.ARGB_8888)
+        val side = minOf(w, h)
+        val square = Bitmap.createBitmap(frame, (w - side) / 2, (h - side) / 2, side, side)
+        onDone(Bitmap.createScaledBitmap(square, size, size, true))
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
