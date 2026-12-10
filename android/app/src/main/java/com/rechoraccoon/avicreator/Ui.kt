@@ -23,7 +23,7 @@ object Ui {
     const val WHITE = 0xFFFFFFFF.toInt()
 }
 
-enum class Icon { MENU, SELECT, PAINT, POLYGON, MODEL, AVATAR, UNDO, REDO, SAVE }
+enum class Icon { MENU, SELECT, PAINT, POLYGON, MODEL, AVATAR, UNDO, REDO, SAVE, PLUS }
 
 /** Icons drawn as strokes on a 24 unit grid. */
 object Icons {
@@ -74,6 +74,9 @@ object Icons {
             Icon.AVATAR -> {
                 path.addCircle(12f, 8f, 3.5f, Path.Direction.CW)
                 path.moveTo(5f, 20f); path.quadTo(5f, 14f, 12f, 14f); path.quadTo(19f, 14f, 19f, 20f)
+            }
+            Icon.PLUS -> {
+                line(12f, 5f, 12f, 19f); line(5f, 12f, 19f, 12f)
             }
             Icon.UNDO -> arrowBack(false)
             Icon.REDO -> arrowBack(true)
