@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.opengl.GLSurfaceView
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -50,6 +51,8 @@ class Viewport(context: Context, private val state: AppState) : GLSurfaceView(co
         renderMode = RENDERMODE_WHEN_DIRTY
     }
 
+    private val tool get() = Input.of(state.tool)
+
     /** Draws a frame and hands back a square crop of its middle, for a project tile. Called back on the GL thread. */
     fun capture(size: Int, onDone: (Bitmap) -> Unit) = queueEvent {
         Core.draw()
@@ -62,7 +65,6 @@ class Viewport(context: Context, private val state: AppState) : GLSurfaceView(co
         val square = Bitmap.createBitmap(frame, (w - side) / 2, (h - side) / 2, side, side)
         onDone(Bitmap.createScaledBitmap(square, size, size, true))
     }
-    private val tool get() = Input.of(state.tool)
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -114,13 +116,13 @@ class Viewport(context: Context, private val state: AppState) : GLSurfaceView(co
                 val left = b and MotionEvent.BUTTON_PRIMARY != 0
                 val middle = b and MotionEvent.BUTTON_TERTIARY != 0
                 val right = b and MotionEvent.BUTTON_SECONDARY != 0
-                val ctrl = e.isCtrlPressed || e.isMetaPressed
+                val ctrl = e.metaState and (KeyEvent.META_CTRL_ON or KeyEvent.META_META_ON) != 0
                 mouseDrag = when {
                     middle -> Drag.PAN
-                    e.isAltPressed && left && ctrl -> Drag.PAN
-                    e.isAltPressed && left && e.isShiftPressed -> Drag.SNAP
-                    e.isAltPressed && left -> Drag.ORBIT
-                    e.isAltPressed && right -> Drag.ZOOM
+                    (e.metaState and KeyEvent.META_ALT_ON != 0) && left && ctrl -> Drag.PAN
+                    (e.metaState and KeyEvent.META_ALT_ON != 0) && left && (e.metaState and KeyEvent.META_SHIFT_ON != 0) -> Drag.SNAP
+                    (e.metaState and KeyEvent.META_ALT_ON != 0) && left -> Drag.ORBIT
+                    (e.metaState and KeyEvent.META_ALT_ON != 0) && right -> Drag.ZOOM
                     else -> {
                         if (tool?.onPointer(e) == true) toolPress = tool
                         Drag.NONE
