@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -11,7 +13,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.rechoraccoon.avicreator"
+        applicationId = "RechoRaccoon.MobileAviCreatorAlpha"
         minSdk = 24
         targetSdk = 35
         versionCode = buildNumber
@@ -19,14 +21,16 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
-    // CI sets these from repository secrets; without them the build falls back to the debug key.
-    val releaseStore = System.getenv("SIGNING_STORE_FILE")
+    // The alpha key lives in the repo, so every build is signed the same way and installs over the last one.
+    val alpha = Properties().apply {
+        rootProject.file("signing/alpha.properties").inputStream().use { load(it) }
+    }
     signingConfigs {
-        if (releaseStore != null) create("release") {
-            storeFile = file(releaseStore)
-            storePassword = System.getenv("SIGNING_STORE_PASSWORD")
-            keyAlias = System.getenv("SIGNING_KEY_ALIAS")
-            keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+        create("release") {
+            storeFile = rootProject.file("signing/" + alpha.getProperty("storeFile"))
+            storePassword = alpha.getProperty("storePassword")
+            keyAlias = alpha.getProperty("keyAlias")
+            keyPassword = alpha.getProperty("keyPassword")
         }
     }
 
@@ -35,7 +39,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName(if (releaseStore != null) "release" else "debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
