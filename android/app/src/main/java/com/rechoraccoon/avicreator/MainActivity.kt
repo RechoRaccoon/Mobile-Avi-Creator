@@ -22,6 +22,7 @@ class MainActivity : Activity(), Hud.Host {
     private lateinit var state: AppState
     private lateinit var viewport: Viewport
     private lateinit var hud: Hud
+    private lateinit var paint: PaintTool
     private lateinit var builder: BuilderTool
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -33,10 +34,12 @@ class MainActivity : Activity(), Hud.Host {
 
         viewport = Viewport(this, state)
         hud = Hud(this, state, this)
+        paint = PaintTool(this, state, hud, viewport)
         val root = FrameLayout(this)
         root.setBackgroundColor(Ui.BLACK)
         root.addView(viewport)
         root.addView(hud)
+        root.addView(paint)
         builder = BuilderTool(this, viewport, hud, state)
         Input.register(Tool.MODEL, builder)
         root.addView(builder.layer)
@@ -67,6 +70,7 @@ class MainActivity : Activity(), Hud.Host {
         io.execute {
             val ok = Core.loadModel(project.model.path)
             if (ok && frame) Core.frameModel()
+            if (ok) Core.paintLoad(project.paint.path)
             main.post {
                 if (!ok) {
                     if (state.project == project.id) state.project = null
@@ -212,11 +216,17 @@ class MainActivity : Activity(), Hud.Host {
     // ------------------------------------------------------------------ Hud.Host
 
     override fun onUndo() {
-        if (BuilderCore.undo()) viewport.requestRender()
+        // The Builder keeps its own history; the other tools share the core's.
+        if (state.tool == Tool.MODEL) { if (BuilderCore.undo()) changed() } else if (Core.undo()) changed()
     }
 
     override fun onRedo() {
-        if (BuilderCore.redo()) viewport.requestRender()
+        if (state.tool == Tool.MODEL) { if (BuilderCore.redo()) changed() } else if (Core.redo()) changed()
+    }
+
+    private fun changed() {
+        viewport.requestRender()
+        paint.refresh()
     }
 
     /** Meshes made with the Builder, kept beside the project's model. */
@@ -225,10 +235,11 @@ class MainActivity : Activity(), Hud.Host {
     private fun saveAll(): Boolean {
         state.camera = Core.getCamera()
         state.project?.let { id ->
-            state.project(id)?.let {
-                saveThumbnail(it)
+            state.project(id)?.let { p ->
+                saveThumbnail(p)
+                io.execute { Core.paintSave(p.paint.path) }
                 val text = BuilderCore.save()
-                io.execute { writeText(text, builderFile(it)) }
+                io.execute { writeText(text, builderFile(p)) }
             }
         }
         return state.save()
