@@ -40,6 +40,8 @@ public:
     void orbit(float dx, float dy);
     void zoom(float scale);
     void pan(float dx, float dy);
+    // x, y: pixels from the view's top left.
+    void zoomAt(float scale, float x, float y);
     CameraState camera();
     void setCamera(const CameraState& s);
     void viewProjection(float out[16]);

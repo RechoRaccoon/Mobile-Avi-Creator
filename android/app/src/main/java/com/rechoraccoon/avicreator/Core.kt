@@ -10,6 +10,8 @@ object Core {
     @JvmStatic external fun orbit(dx: Float, dy: Float)
     @JvmStatic external fun zoom(scale: Float)
     @JvmStatic external fun pan(dx: Float, dy: Float)
+    /** Zooms toward a point in viewport pixels, which stays under the cursor. */
+    @JvmStatic external fun zoomAt(scale: Float, x: Float, y: Float)
     /** Reads an FBX into the viewport. Slow for big files: call off the UI thread. */
     @JvmStatic external fun loadModel(path: String): Boolean
     @JvmStatic external fun clearModel()

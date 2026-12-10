@@ -22,6 +22,8 @@ public:
     void zoom(float scale);
     // dx, dy: finger movement as a fraction of the view height.
     void pan(float dx, float dy);
+    // Zooms toward a point on screen, which stays under the cursor. x, y: -1..1 from the view's left and bottom.
+    void zoomAt(float scale, float x, float y, float aspect);
 
     // Column-major view-projection matrix for an aspect ratio of width / height.
     void viewProjection(float aspect, float out[16]) const;
