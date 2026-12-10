@@ -77,9 +77,26 @@ void Selection::change(F&& f) {
     if (state_ == before) return;
     version_++;
     if (group_ > 0) return;  // endGroup records the whole group
+    record(std::move(before));
+}
+
+void Selection::record(State before) {
+    if (sink_) { sink_(before, state_); return; }
     undo_.push_back({std::move(before), state_});
     if (undo_.size() > kMaxSteps) undo_.erase(undo_.begin());
     redo_.clear();
+}
+
+void Selection::setStepSink(StepSink sink) {
+    std::lock_guard<std::recursive_mutex> l(mutex_);
+    sink_ = std::move(sink);
+}
+
+void Selection::restore(const State& state) {
+    std::lock_guard<std::recursive_mutex> l(mutex_);
+    if (state.meshSelected.size() != state_.meshSelected.size()) return;  // from a model that is no longer open
+    state_ = state;
+    version_++;
 }
 
 void Selection::beginGroup() {
@@ -91,9 +108,7 @@ void Selection::endGroup() {
     std::lock_guard<std::recursive_mutex> l(mutex_);
     if (group_ == 0 || --group_ > 0) return;
     if (groupBefore_ == state_) return;
-    undo_.push_back({std::move(groupBefore_), state_});
-    if (undo_.size() > kMaxSteps) undo_.erase(undo_.begin());
-    redo_.clear();
+    record(std::move(groupBefore_));
 }
 
 bool Selection::canUndo() const { std::lock_guard<std::recursive_mutex> l(mutex_); return !undo_.empty(); }

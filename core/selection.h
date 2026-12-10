@@ -5,10 +5,12 @@
 //  - Polygons (Polygon tool): connected parts of a mesh. A part is a UV island inside one material: triangles that
 //    share a UV coordinate within the same submesh belong together, the same rule Avi Tools uses.
 //
-// Every change is one step of a selection history, so undo / redo can walk it.
+// Every change is one undo step: handed to a step sink (the app's shared history) when one is set, otherwise kept
+// in the selection's own history.
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <vector>
 
@@ -27,6 +29,24 @@ struct MeshGeometry {
 
 class Selection {
 public:
+    // The whole selection at one moment.
+    struct State {
+        std::vector<uint8_t> meshSelected, meshHidden;
+        std::vector<std::vector<uint8_t>> polygons;  // empty vector: nothing of that mesh selected
+        bool operator==(const State& o) const {
+            return meshSelected == o.meshSelected && meshHidden == o.meshHidden && polygons == o.polygons;
+        }
+        size_t bytes() const {
+            size_t n = meshSelected.size() * 2;
+            for (auto& p : polygons) n += p.size();
+            return n;
+        }
+    };
+    // Receives each finished change; undo / redo go back with restore(before) / restore(after).
+    using StepSink = std::function<void(const State& before, const State& after)>;
+    void setStepSink(StepSink sink);
+    void restore(const State& state);
+
     // Forgets everything and sizes the selection for a newly opened model.
     void reset(const std::vector<MeshGeometry>& meshes);
 
@@ -63,13 +83,7 @@ public:
     uint64_t version() const;
 
 private:
-    struct State {
-        std::vector<uint8_t> meshSelected, meshHidden;
-        std::vector<std::vector<uint8_t>> polygons;  // empty vector: nothing of that mesh selected
-        bool operator==(const State& o) const {
-            return meshSelected == o.meshSelected && meshHidden == o.meshHidden && polygons == o.polygons;
-        }
-    };
+    void record(State before);
     struct Step { State before, after; };
 
     template <class F> void change(F&& f);
@@ -85,6 +99,7 @@ private:
     int group_ = 0;
     State groupBefore_;
     uint64_t version_ = 0;
+    StepSink sink_;
 };
 
 }  // namespace avi
