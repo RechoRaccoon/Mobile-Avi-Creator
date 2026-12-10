@@ -15,10 +15,16 @@ bool SelectTool::press(const std::vector<MeshGeometry>& meshes, Selection& sel, 
     clearHover();
     PickHit hit = pick(meshes, sel, o, d);
     if (!hit) {
-        if (how == Press::Toggle) return false;
+        if (how == Press::Toggle) return false;  // a tap falls through: empty space deselects everything
         // A click on empty space deselects everything.
         if (kind == SelectKind::Meshes) sel.clearMeshes();
         else sel.clearPolygons();
+        return true;
+    }
+    if (how == Press::Tap) {
+        selects_ = !isSelected(sel, kind, hit);
+        dragged_.clear();
+        apply(sel, kind, hit);
         return true;
     }
     dragged_.clear();

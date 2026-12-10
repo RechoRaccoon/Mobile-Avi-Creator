@@ -27,6 +27,7 @@ object Core {
     const val SELECT_POLYGONS = 2
     const val PRESS_REPLACE = 0
     const val PRESS_TOGGLE = 1
+    const val PRESS_TAP = 2
 
     /** Which selection the overlay shows: the selecting tool that is out, or SELECT_NONE. */
     @JvmStatic external fun selectSetTool(kind: Int)
