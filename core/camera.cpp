@@ -52,6 +52,19 @@ void Camera::pan(float dx, float dy) {
     for (int i = 0; i < 3; i++) state.target[i] += (-dx * r[i] + dy * u[i]) * h;
 }
 
+void Camera::zoomAt(float scale, float x, float y, float aspect) {
+    if (scale <= 0.0f) return;
+    float before = state.distance;
+    zoom(scale);
+    // The point under the cursor at the target's depth. The view shrinks with the distance, so moving the target
+    // toward that point by the same share keeps it under the cursor.
+    float f[3], r[3], u[3];
+    basis(state, f, r, u);
+    float halfH = before * std::tan(kFov * 0.5f);
+    float share = 1.0f - state.distance / before;
+    for (int i = 0; i < 3; i++) state.target[i] += (x * aspect * r[i] + y * u[i]) * halfH * share;
+}
+
 void Camera::eye(float out[3]) const {
     float f[3], r[3], u[3];
     basis(state, f, r, u);

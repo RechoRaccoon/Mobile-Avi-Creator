@@ -250,16 +250,21 @@ class Hud(context: Context, private val state: AppState, private val host: Host)
             is Target.ToolItem -> state.tool = t.tool
             Target.Undo -> host.onUndo()
             Target.Redo -> host.onRedo()
-            Target.Save -> if (host.onSave()) {
-                flashSave = true
-                postDelayed({ flashSave = false; invalidate() }, 200)
-            }
+            Target.Save -> save()
             is Target.Row -> projects.getOrNull(t.index)?.let {
                 host.onOpenProject(it)
                 setMenu(false)
             }
             Target.List -> Unit
         }
+    }
+
+    /** Saves and flashes the save button, as tapping it does. */
+    fun save() {
+        if (!host.onSave()) return
+        flashSave = true
+        invalidate()
+        postDelayed({ flashSave = false; invalidate() }, 200)
     }
 
     fun setMenu(open: Boolean) {

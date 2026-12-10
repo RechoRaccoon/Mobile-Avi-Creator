@@ -15,6 +15,7 @@ AVI_JNI(void, draw)(JNIEnv*, jclass) { gRenderer.draw(); }
 AVI_JNI(void, orbit)(JNIEnv*, jclass, jfloat dx, jfloat dy) { gRenderer.orbit(dx, dy); }
 AVI_JNI(void, zoom)(JNIEnv*, jclass, jfloat s) { gRenderer.zoom(s); }
 AVI_JNI(void, pan)(JNIEnv*, jclass, jfloat dx, jfloat dy) { gRenderer.pan(dx, dy); }
+AVI_JNI(void, zoomAt)(JNIEnv*, jclass, jfloat s, jfloat x, jfloat y) { gRenderer.zoomAt(s, x, y); }
 
 // Camera as [yaw, pitch, distance, targetX, targetY, targetZ].
 AVI_JNI(jfloatArray, getCamera)(JNIEnv* env, jclass) {
