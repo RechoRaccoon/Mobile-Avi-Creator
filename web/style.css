@@ -35,3 +35,6 @@ input[type=text]{background:#141414;border:0;color:#fff;font:13px Roboto,system-
 .card{aspect-ratio:3/4;background:#0d0d0d;position:relative;overflow:hidden}.card img{width:100%;height:100%;object-fit:cover}.card div{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;background:#000c;padding-left:9px}.card .b{height:38px;width:38px;min-width:38px}
 .bar{display:flex;border-top:1px solid var(--l);padding-bottom:var(--sb);flex:none}.bar button{flex:1;height:52px;display:flex;align-items:center;justify-content:center;gap:9px;font-size:13px}.bar button.pri{background:#fff;color:#000}.item{display:flex;align-items:center;gap:12px;height:42px;padding:0 12px;width:100%}.item:active{background:#222}
 .tlv{display:block;width:100%;height:220px;object-fit:contain;background:#0a0a0a}
+
+.bare #dock,.bare #strip,.bare #refs{display:none}
+button:focus{outline:none}

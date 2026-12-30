@@ -17,7 +17,7 @@ exports.start = async name => {
   await p.addInitScript(STRICT); await p.goto(`http://127.0.0.1:${srv.address().port}/`); await p.waitForFunction(() => window.app && document.querySelector('#home.show'));
   const cdp = await cx.newCDPSession(p), T = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((q, i) => ({ x: q[0], y: q[1], id: i })) }); let fails = 0;
   const t = {
-    p, errs, idle: () => p.waitForFunction(() => app.S.p && !app.S.busy && !app.K.input.stroke && !app.S.stroke && !app.D.H.group, null, { timeout: 40000 }), sleep: ms => p.waitForTimeout(ms),
+    p, errs, idle: () => p.evaluate(() => app.D.H.lock).then(() => p.waitForFunction(() => app.S.p && !app.S.busy && !app.K.input.stroke && !app.S.stroke && !app.D.H.group, null, { timeout: 40000 })), sleep: ms => p.waitForTimeout(ms),
     demo: async () => { await p.getByText('Demo', { exact: true }).click(); await t.idle(); await t.sleep(150); },
     drag: async (pts, ms = 12) => { await T('touchStart', [pts[0]]); for (const q of pts.slice(1)) { await T('touchMove', [q]); await t.sleep(ms); } await T('touchEnd', []); await t.sleep(80); await t.idle(); },
     multi: async frames => { await T('touchStart', frames[0].slice(0, 1)); for (let i = 2; i <= frames[0].length; i++) await T('touchStart', frames[0].slice(0, i)); for (const f of frames.slice(1)) { await T('touchMove', f); await t.sleep(16); } await T('touchEnd', []); await t.sleep(250); },

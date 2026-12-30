@@ -15,6 +15,8 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.view.HapticFeedbackConstants
+import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -88,6 +90,7 @@ class MainActivity : Activity() {
             webChromeClient = Chrome()
         }
         frame.addView(web, FrameLayout.LayoutParams(-1, -1))
+        web.requestFocus() // so a keyboard works before the first touch
         web.loadUrl("$ORIGIN/index.html")
     }
 
@@ -152,6 +155,10 @@ class MainActivity : Activity() {
     }
 
     @Deprecated("Deprecated in Java")
+    /** Some phones send a right click as Back as well; the app uses that button to orbit. */
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean =
+        (e.keyCode == KeyEvent.KEYCODE_BACK && e.isFromSource(InputDevice.SOURCE_MOUSE)) || super.dispatchKeyEvent(e)
+
     override fun onBackPressed() {
         if (ready) web.evaluateJavascript("appBack()", null) else moveTaskToBack(true)
     }

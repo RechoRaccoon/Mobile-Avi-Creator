@@ -19,7 +19,7 @@ export const T = {
 const KEEP = Object.keys(T);
 export function loadPrefs() { try { const o = JSON.parse(localStorage.getItem('tools') || '{}'); for (const k of KEEP) if (k in o) T[k] = o[k] && typeof o[k] === 'object' && !Array.isArray(o[k]) ? { ...T[k], ...o[k] } : o[k]; Object.assign(LOOK, JSON.parse(localStorage.getItem('look') || '{}')); } catch { } T.stencil = null; }
 export function savePrefs() { try { localStorage.setItem('tools', JSON.stringify(Object.fromEntries(KEEP.map(k => [k, T[k]])))); localStorage.setItem('look', JSON.stringify(LOOK)); } catch { } }
-export const ui = { overlay: null, haptic() { }, canvasDown() { }, toolChanged() { }, ring: null, refAt() { return null; }, refMatrix() { } };
+export const ui = { hud() { }, sizeBy() { }, sizeText() { return ''; }, stencil() { }, stencilMoved() { }, overlay: null, haptic() { }, canvasDown() { }, toolChanged() { }, ring: null, refAt() { return null; }, refMatrix() { } };
 export const opts = () => T.tool === 'erase' ? T.erase : T.tool === 'smudge' ? T.smudge : T.tool === 'path' ? T.path : T.brush;
 export const radius = o => (o || opts()).size * S.model.size;
 
@@ -39,7 +39,7 @@ const tipTex = {}; export function makeTip(id, data, n) { const t = texture(n, n
 D.tips.get = id => !id ? null : tipTex[id] || (TIPS[id] ? makeTip(id, tipPixels(id), TIPN) : null);
 
 /* ---------- strokes ---------- */
-let stroke = null;
+let stroke = null, lastPaint = null; // where the last stroke ended, for Shift lines
 const density = tx => { const c = D.ctxOf(tx), m = S.model; let a = 0, b = 0; for (const t of c.tris()) { const s = c.st[m.triMat[t]], q = [0, 1, 2].map(k => m.idx[t * 3 + k]), x = i => m.uv[q[i] * 2] * s[0] * tx.w / tx.h, y = i => m.uv[q[i] * 2 + 1] * s[1]; a += Math.abs((x(1) - x(0)) * (y(2) - y(0)) - (x(2) - x(0)) * (y(1) - y(0))); b += len(m.faceCross(t)); } return Math.sqrt(a / (b || 1)) || 1; };
 /** The layer or mask a tool will write to. Painting on something without pixels adds a paint layer above it. */
 function targetLayer(kind) {
@@ -123,7 +123,7 @@ function smudgeDabs(st, dabs) {
 }
 const storage = (px, tiles) => { const o = px.dirty; px.dirty = new Set(); px.touch(tiles); const r = px.dirty; px.dirty = o; return r; };
 function strokeEnd(st) {
-  stroke = null; S.stroke = null;
+  stroke = null; S.stroke = null; if (st.cursor) lastPaint = { p: st.cursor.p, flat: st.flat };
   if (st.live) { if (st.tiles.size) { H.push(D.recordPx(st.tx, st.px, st.tiles)); G.bake(st.px, st.tiles, st.live, S.stacks.get(st.tx.id)); G.composite(st.tx, S.stacks.get(st.tx.id), st.tiles, null); if (st.kind === 'brush' && !st.br.project) colorHist(); } }
   H.end(); D.touch(); changed();
 }
@@ -209,6 +209,8 @@ function selRegion(poly) {
   }
   selApply(m.wholePolys(o)); ui.haptic();
 }
+/** What L, H and friends act on when the select tool is out: the part under the mouse. */
+export function linkedAtMouse(off) { const h = mouse.over && View.pick(mouse.x, mouse.y); if (!h || h.uvOnly) return; const l = trisFor('linked', h.tri); D.geoEdit(m => { for (const t of l) if (!m.hidden[t]) m.sel[t] = off ? 0 : 1; }); }
 export const selOps = {
   all: () => D.geoEdit(m => { for (let t = 0; t < m.nt; t++) m.sel[t] = m.hidden[t] ? 0 : 1; }), none: () => S.model.selCount && D.geoEdit(m => m.sel.fill(0)), invert: () => D.geoEdit(m => { for (let t = 0; t < m.nt; t++) m.sel[t] = m.hidden[t] || m.sel[t] ? 0 : 1; }),
   grow: () => D.geoEdit(m => m.grow(1)), shrink: () => D.geoEdit(m => m.grow(-1)), hide: () => { if (!S.model.selCount) return say.toast('Nothing selected'); D.geoEdit(m => { for (let t = 0; t < m.nt; t++) if (m.sel[t]) { m.hidden[t] = 1; m.sel[t] = 0; } }); },
@@ -248,15 +250,36 @@ export function pickColor(x, y) {
 // Hold-to-pick must not fire just because loading a texture kept the finger's movement waiting in the queue.
 let frames = 0; const holdTimer = f => { frames = 0; const arm = ms => { const due = performance.now() + ms; clearTimeout(hold); hold = setTimeout(() => { if (performance.now() - due > 60 || frames < 14 || (stroke && !stroke.ready)) return arm(300); f(); }, ms); }; arm(550); return hold; };
 const ptr = new Map(); let mode = null, g = null, hold = 0, tap = null; export const input = { get mode() { return mode; }, loupe: null, region: null, get stroke() { return stroke; }, get grad() { return grad; } };
+/* Left paints, right orbits, middle pans, the wheel zooms; the rest follows Substance Painter. Alt: left orbits, middle pans, right zooms. Ctrl: right drags size and hardness,
+   left drags flow and angle. Shift: left draws a straight line from the last stroke (with Ctrl in 15 degree steps), right turns the light.
+   S moves the stencil: left turns, middle moves, right scales it. */
+export const mouse = { x: 0, y: 0, over: false, shift: false, ctrl: false, s: false, k: null };
+const mouseKind = e => { const b = e.button, st = mouse.s && ui.stencil(); if (st) return ['sturn', 'smove', 'sscale'][b]; if (e.altKey) return ['orbit', 'pan', 'zoom'][b]; if (b === 1) return 'pan'; if (b === 2) return e.ctrlKey || e.metaKey ? 'size' : e.shiftKey ? 'light' : 'orbit'; return (e.ctrlKey || e.metaKey) && !e.shiftKey && ['brush', 'erase', 'smudge'].includes(T.tool) ? 'flow' : null; };
+function mouseMove(k, dx, dy) {
+  const o = opts();
+  if (k === 'pan') pan(dx, dy); else if (k === 'zoom') zoom(Math.exp((dx - dy) * 0.006), mouse.x, mouse.y);
+  else if (k === 'size') { ui.sizeBy(Math.exp(dx * 0.01)); if ('hardness' in o) o.hardness = clamp(o.hardness - dy * 0.005); ui.hud(`${ui.sizeText()}  ${Math.round((o.hardness ?? 1) * 100)}%`); }
+  else if (k === 'flow') { if ('flow' in o) o.flow = clamp(o.flow + dx * 0.005, 0.01, 1); if ('angle' in o) o.angle = ((o.angle - dy + 540) % 360) - 180; ui.hud(`${Math.round((o.flow ?? 1) * 100)}%  ${Math.round(o.angle || 0)}°`); }
+  else if (k === 'light') { LOOK.light = ((LOOK.light + dx * 0.5 + 540) % 360) - 180; LOOK.lightY = clamp(LOOK.lightY - dy * 0.4, -80, 89); redraw(); }
+  else if (k[0] === 's') { const r = ui.stencil(); if (r) { if (k === 'sturn') r.rot += dx * 0.01; else if (k === 'smove') { r.x += dx; r.y += dy; } else r.w = clamp(r.w * Math.exp((dx - dy) * 0.006), 40, 4000); ui.stencilMoved(); } } ui.dirty = true;
+}
+/** Screen points of a Shift line from the last stroke to x, y. */
+function lineTo(x, y, snap) {
+  if (!lastPaint || lastPaint.flat !== V.uvMode || !['brush', 'erase'].includes(T.tool)) return null; const a = V.uvMode ? View.fromUV(lastPaint.p[0] / View.asp(), lastPaint.p[1]) : View.project(lastPaint.p); if (!a) return null;
+  if (snap) { const L = Math.hypot(x - a[0], y - a[1]), q = Math.PI / 12, n = Math.round(Math.atan2(y - a[1], x - a[0]) / q) * q, d = L * Math.cos(Math.atan2(y - a[1], x - a[0]) - n); x = a[0] + Math.cos(n) * d; y = a[1] + Math.sin(n) * d; } return [[a[0], a[1]], [x, y]];
+}
 const start1 = (e, x, y) => {
-  const t = T.tool, pr = e.pointerType === 'pen' && T.brush.pressure ? Math.max(0.02, e.pressure) : 1; if (t === 'nav' || (T.fingerNav && e.pointerType !== 'pen') || x < 14 || x > V.w - 14) { mode = 'orbit'; return beginNav(); }
+  const isMouse = e.pointerType === 'mouse'; if (isMouse) { const k = mouseKind(e); if (k === 'orbit') { mode = 'orbit'; return beginNav(); } if (k) { mode = 'mouse'; mouse.k = k; if (k === 'pan' || k === 'zoom') beginNav(); return; } }
+  if (isMouse && e.shiftKey) { const l = lineTo(x, y, e.ctrlKey || e.metaKey); if (l) { const hit = View.pick(...l[1]) || View.pick(...l[0]); if (hit) { mode = 'stroke'; brushStart(l[0][0], l[0][1], 1, hit, T.tool); if (stroke) { const b = [l[1][0], l[1][1], 1]; stroke.raw = [[...l[0], 1], b]; stroke.pos = [b[0], b[1]]; stroke.hist = [[...b]]; stroke.rawPos = b; } return; } } }
+  const t = T.tool, pr = e.pointerType === 'pen' && T.brush.pressure ? Math.max(0.02, e.pressure) : 1; if (t === 'nav' || (T.fingerNav && e.pointerType === 'touch') || (!isMouse && (x < 14 || x > V.w - 14))) { mode = 'orbit'; return beginNav(); }
   if (t === 'pick') { mode = 'pick'; return loupe(x, y); } if (t === 'select' && (T.select.mode === 'box' || T.select.mode === 'lasso')) { mode = 'region'; input.region = [[x, y]]; return; }
   const hit = View.pick(x, y);
   if (t === 'path' && !V.uvMode) { const l = pathLayer(); const nearH = l && (l.paths.some(p => p.pts.some(q => { const s = View.project(q.p); return s && Math.hypot(s[0] - x, s[1] - y) < 24; }))); if (hit || nearH) { mode = 'path'; tap.path = pathDown(x, y, hit); return; } }
+  if (isMouse && (!hit || t === 'path')) { mode = 'wait'; return; } // left never turns the view; a stroke begins once it reaches the model
   if (!hit || t === 'path') { mode = 'orbit'; return beginNav(); }
   if (t === 'select') { mode = 'select'; sel = { snap: D.geoSnap() }; selAt(hit); return; }
   if (t === 'fill') { if (T.fill.mode === 'grad') { mode = 'grad'; grad = { a: hit, b: hit, ax: x, ay: y, bx: x, by: y }; return; } mode = 'fill'; fillSeen = null; tap.hit = hit; return; }
-  mode = 'stroke'; brushStart(x, y, pr, hit, t === 'smudge' ? T.smudge.mode : t); if (t === 'brush') hold = holdTimer(() => { if (mode === 'stroke' && ptr.size === 1 && tap && tap.move < 3.5) { strokeCancel(); mode = 'pick'; ui.haptic(); loupe(tap.x, tap.y); } });
+  mode = 'stroke'; brushStart(x, y, pr, hit, t === 'smudge' ? T.smudge.mode : t); if (t === 'brush' && !isMouse) hold = holdTimer(() => { if (mode === 'stroke' && ptr.size === 1 && tap && tap.move < 3.5) { strokeCancel(); mode = 'pick'; ui.haptic(); loupe(tap.x, tap.y); } });
 };
 function loupe(x, y) { const c = pickColor(x, y); input.loupe = { x, y, c: c || input.loupe?.c || T.color }; ui.dirty = true; }
 function beginNav() { cam.vy = cam.vp = 0; if (S.model && !V.uvMode) { View.updateCam(); const h = View.pick(V.w / 2, V.h / 2); if (h) { cam.dist = Math.max(dist(h.p, V.eye), S.model.size * 0.002); cam.target = h.p.map((c, i) => V.eye[i] - V.dir[i] * cam.dist); } else { const d = dot(sub(V.eye, S.model.center), V.dir); if (d > 0) { cam.dist = d; cam.target = mad(V.eye, V.dir, -d); } } View.setPivot(LOOK.pivotPoint && h ? h.p : null); } }
@@ -271,7 +294,7 @@ export function zoom(k, x, y) {
 }
 function down(e) {
   if (!S.model) return; ui.canvasDown(); try { V.canvas.setPointerCapture(e.pointerId); } catch { } const x = e.offsetX, y = e.offsetY; ptr.set(e.pointerId, { x, y, px: x, py: y }); clearTimeout(hold);
-  if (ptr.size === 1) { tap = { t: performance.now(), n: 1, move: 0, x, y }; mode = null; if (S.busy) { mode = 'orbit'; return beginNav(); } start1(e, x, y); return; }
+  if (ptr.size === 1) { tap = { t: performance.now(), n: 1, move: 0, x, y }; mode = null; if (e.pointerType === 'mouse') { e.preventDefault(); mouse.x = x; mouse.y = y; } if (S.busy) { mode = 'orbit'; return beginNav(); } start1(e, x, y); return; }
   tap.n = Math.max(tap.n, ptr.size);
   if (ptr.size === 2 && mode !== 'nav') { // a second finger turns whatever just started into navigation
     const fresh = performance.now() - tap.t < 260 || tap.move < 10;
@@ -280,9 +303,12 @@ function down(e) {
 }
 function commitSel() { const b = D.geoSnap(); H.push({ t: 'geo', a: sel.snap, b, bytes: b.sel.length * 4 }); sel = null; }
 function move(e) {
-  const p = ptr.get(e.pointerId); if (!p) return; const x = e.offsetX, y = e.offsetY; tap.move = Math.max(tap.move, Math.hypot(x - tap.x, y - tap.y)); const dx = x - p.x, dy = y - p.y;
+  const x = e.offsetX, y = e.offsetY; if (e.pointerType !== 'touch') { if (!(mode === 'mouse' && mouse.k !== 'pan')) { mouse.x = x; mouse.y = y; } mouse.over = true; mouse.shift = e.shiftKey; mouse.ctrl = e.ctrlKey || e.metaKey; ui.dirty = true; }
+  const p = ptr.get(e.pointerId); if (!p) return; tap.move = Math.max(tap.move, Math.hypot(x - tap.x, y - tap.y)); const dx = x - p.x, dy = y - p.y;
   if (mode === 'stroke' && stroke) { const ev = e.getCoalescedEvents?.() || [], pen = e.pointerType === 'pen' && T.brush.pressure; for (const c of ev.length ? ev : [e]) if (!stroke.ended) { feed(stroke, c.offsetX ?? x, c.offsetY ?? y, pen ? Math.max(0.02, c.pressure) : 1); stroke.fed = true; } p.x = x; p.y = y; return; }
   p.x = x; p.y = y;
+  if (mode === 'wait') { if (['brush', 'erase', 'smudge'].includes(T.tool) && View.pick(x, y)) start1(e, x, y); return; }
+  if (mode === 'mouse') return mouseMove(mouse.k, dx, dy);
   if (mode === 'orbit') { if (V.uvMode) pan(dx, dy); else { orbit(dx, dy); const k = 0.6; cam.vy = lerp(cam.vy, dx, k); cam.vp = lerp(cam.vp, dy, k); cam.vt = performance.now(); } }
   else if (mode === 'nav' && ptr.size >= 2) { const c = cen(), s = spread(), mx = c[0] - g.c[0], my = c[1] - g.c[1]; if (g.n === ptr.size && tap.move > 5) { if (V.uvMode || (ptr.size === 2) !== T.twoOrbit) pan(mx, my); else orbit(mx, my); if (g.s > 8 && ptr.size === 2) zoom(s / g.s, c[0], c[1]); } resetG(); }
   else if (mode === 'pick') loupe(x, y); else if (mode === 'region') { if (T.select.mode === 'lasso') input.region.push([x, y]); else input.region = [input.region[0], [x, input.region[0][1]], [x, y], [input.region[0][0], y]]; ui.dirty = true; }
@@ -292,14 +318,16 @@ function move(e) {
 function up(e) {
   if (!ptr.has(e.pointerId)) return; ptr.delete(e.pointerId); clearTimeout(hold); if (ptr.size) { if (mode === 'nav') resetG(); return; }
   const quick = performance.now() - tap.t < 320 && tap.move < 12, m = mode; mode = null;
-  if (m === 'nav') { if (quick) { H.run(tap.n >= 3 ? 1 : -1); ui.haptic(); } } else if (m === 'stroke') { if (stroke) { if (e.type === 'pointercancel') strokeCancel(); else stroke.ended = true; } }
+  if (m === 'mouse') { ui.hud(''); savePrefs(); ui.toolChanged(); if (mouse.k[0] === 's') D.touch(); mouse.k = null; }
+  else if (m === 'nav') { if (quick) { H.run(tap.n >= 3 ? 1 : -1); ui.haptic(); } } else if (m === 'stroke') { if (stroke) { if (e.type === 'pointercancel') strokeCancel(); else stroke.ended = true; } }
   else if (m === 'pick') { if (input.loupe) { T.color = input.loupe.c.slice(0, 3); input.loupe = null; ui.haptic(); ui.picked?.(); } } else if (m === 'region') { const r = input.region; input.region = null; if (r && r.length > 2) { sel = { snap: D.geoSnap() }; selRegion(r); commitSel(); } else if (quick) selOps.none(); }
   else if (m === 'select') commitSel(); else if (m === 'fill') { if (tap.hit) fillAt(tap.hit); } else if (m === 'grad') { const q = grad; grad = null; if (q) gradApply(q.a, q.b); } else if (m === 'path') { D.commit(); P.drag = null; }
   if (m === 'orbit' && performance.now() - (cam.vt || 0) > 60) cam.vy = cam.vp = 0; ui.dirty = true; changed();
 }
 export function initInput(c) {
   c.addEventListener('pointerdown', down); c.addEventListener('pointermove', move); for (const n of ['pointerup', 'pointercancel']) c.addEventListener(n, up); c.addEventListener('touchstart', e => e.preventDefault(), { passive: false }); /* no touch slop: the first pixels of a stroke count */ c.addEventListener('contextmenu', e => e.preventDefault());
-  c.addEventListener('wheel', e => { e.preventDefault(); if (S.model) zoom(Math.exp(-e.deltaY * 0.0012), e.offsetX, e.offsetY); }, { passive: false });
+  c.addEventListener('pointerleave', () => { mouse.over = false; ui.dirty = true; });
+  c.addEventListener('wheel', e => { e.preventDefault(); if (S.model) zoom(Math.exp(-clamp(e.deltaY * (e.deltaMode === 1 ? 33 : 1), -300, 300) * 0.0012), e.offsetX, e.offsetY); }, { passive: false });
 }
 export function tick() {
   frames++;
@@ -316,6 +344,12 @@ export function drawOverlay(c) {
   const flatRing = (x, y, r) => line(Array.from({ length: 41 }, (_, i) => [x + Math.cos(i / 40 * 6.2832) * r, y + Math.sin(i / 40 * 6.2832) * r]));
   if (T.sym && !V.uvMode) { const s = S.model.size, m = S.model, y = m.center[1], z = m.center[2]; c.setLineDash([4, 5]); const o = []; for (const [Y, Z] of [[m.lo[1], m.lo[2]], [m.hi[1], m.lo[2]], [m.hi[1], m.hi[2]], [m.lo[1], m.hi[2]], [m.lo[1], m.lo[2]]]) o.push(View.project([0, Y, Z])); c.lineWidth = 1; c.strokeStyle = 'rgba(255,255,255,.4)'; c.beginPath(); let p = false; for (const q of o) if (q) { p ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]); p = true; } c.stroke(); c.setLineDash([]); }
   if (stroke) { const k = stroke.cursor; if (k) { if (stroke.flat) { const q = View.fromUV(k.p[0] / View.asp(), k.p[1]); flatRing(q[0], q[1], k.r * View.uvScale()); } else { ring(k.p, k.n, k.r); if (T.sym) ring([-k.p[0], k.p[1], k.p[2]], [-k.n[0], k.n[1], k.n[2]], k.r); } } if (T.brush.string > 0 && stroke.rawPos) line([stroke.pos, stroke.rawPos]); }
+  let cur = '';
+  if (mouse.over && !stroke && (mode === null || mode === 'mouse')) { // the brush under the mouse or pen
+    const brushy = ['brush', 'erase', 'smudge', 'path'].includes(T.tool), hit = View.pick(mouse.x, mouse.y); cur = !hit ? 'default' : brushy ? 'none' : 'crosshair';
+    if (brushy && hit) { const r = T.tool === 'path' && curPath() ? curPath().size : radius(); if (V.uvMode) flatRing(mouse.x, mouse.y, r * density(curTex()) * View.uvScale()); else { ring(hit.p, hit.n, r); if (T.sym) ring([-hit.p[0], hit.p[1], hit.p[2]], [-hit.n[0], hit.n[1], hit.n[2]], r); } c.fillStyle = '#fff'; c.fillRect(mouse.x - 1, mouse.y - 1, 2, 2); }
+    if (mouse.shift) { const l = lineTo(mouse.x, mouse.y, mouse.ctrl); if (l) line(l); }
+  } if (V.canvas.style.cursor !== cur) V.canvas.style.cursor = cur;
   if (ui.ring) { const r = radius(), hit = View.pick(w / 2, h / 2); if (V.uvMode) flatRing(w / 2, h / 2, r * density(curTex()) * View.uvScale()); else if (hit) ring(hit.p, hit.n, T.tool === 'path' && curPath() ? curPath().size : r); else flatRing(w / 2, h / 2, (T.tool === 'path' && curPath() ? curPath().size : r) * View.pxPerUnit(S.model.center)); }
   if (T.tool === 'smudge' && T.smudge.mode === 'clone' && T.cloneSrc) { const s = View.project(T.cloneSrc); if (s) line([[s[0] - 9, s[1]], [s[0] + 9, s[1]], null, [s[0], s[1] - 9], [s[0], s[1] + 9]]); }
   if (T.tool === 'path' && !V.uvMode && pathLayer()) {

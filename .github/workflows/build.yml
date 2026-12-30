@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [paint layers, select path, persist projects, io models refs]
+        suite: [paint layers, select path mouse, persist projects, io models refs]
     steps:
       - uses: actions/checkout@v5
       - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg && pip install --break-system-packages pillow
