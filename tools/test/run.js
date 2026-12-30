@@ -1,0 +1,2 @@
+const { start } = require('./lib'), fs = require('fs'), all = fs.readdirSync(__dirname).filter(f => f.endsWith('.test.js')).map(f => f.slice(0, -8)), want = process.argv.slice(2); let bad = 0;
+Promise.all((want.length ? want : all).map(async n => { const t = await start(n); try { await require(`./${n}.test.js`)(t); } catch (e) { console.log('FAIL', n, e.stack.slice(0, 700)); bad++; await t.shot('crash').catch(() => { }); } bad += await t.end(); })).then(() => { console.log(bad ? `${bad} failed` : 'all passed'); process.exit(bad ? 1 : 0); });

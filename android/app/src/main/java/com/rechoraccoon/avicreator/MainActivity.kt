@@ -1,422 +1,369 @@
 package com.rechoraccoon.avicreator
 
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.ContentValues
 import android.content.Intent
-import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.view.KeyEvent
-import android.os.Handler
-import android.os.Looper
+import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.util.Base64
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.webkit.ConsoleMessage
+import android.webkit.JavascriptInterface
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.EditText
 import android.widget.FrameLayout
-import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
-import java.util.concurrent.Executors
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.util.concurrent.ConcurrentHashMap
 
-class MainActivity : Activity(), Hud.Host {
+/** Full screen host for web/: serves it from the assets, picks files, and writes exports to Downloads. */
+class MainActivity : Activity() {
+    private lateinit var web: WebView
+    private lateinit var frame: FrameLayout
+    private var chooser: ValueCallback<Array<Uri>>? = null
+    private var shared: Uri? = null
+    private var ready = false
+    private var insetCss = ""
+    private val saves = ConcurrentHashMap<String, Save>()
 
-    private lateinit var state: AppState
-    private lateinit var viewport: Viewport
-    private lateinit var hud: Hud
-    private lateinit var paint: PaintTool
-    private lateinit var builder: BuilderTool
-    private val io = Executors.newSingleThreadExecutor()
-    private val main = Handler(Looper.getMainLooper())
-    /** A .mavi file built for Unity, waiting for the user to pick where it goes. */
-    private var pendingExport: File? = null
-    private var exporting = false
+    private class Save(val uri: Uri, val out: OutputStream)
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        state = AppState(filesDir).also { it.load() }
-
-        viewport = Viewport(this, state)
-        hud = Hud(this, state, this)
-        paint = PaintTool(this, state, hud, viewport)
-        val root = FrameLayout(this)
-        root.setBackgroundColor(Ui.BLACK)
-        root.addView(viewport)
-        root.addView(hud)
-        root.addView(paint)
-        builder = BuilderTool(this, viewport, hud, state)
-        Input.register(Tool.MODEL, builder)
-        root.addView(builder.layer)
-        setContentView(root)
-
-        setUpSelection()
-
-        goFullscreen()
-        hud.setOnApplyWindowInsetsListener { v, insets ->
-            readInsets(insets)
-            v.invalidate()
-            insets
-        }
-
-        // Reopen the last project as it was saved; with none, start on the project grid. A project saved before
-        // views were kept per project takes the camera the app kept for it.
-        val last = state.project?.let { state.project(it) }
-        if (last == null) {
-            state.project = null
-            hud.setMenu(true)
-        } else {
-            load(last, fallbackCamera = state.camera, thumbnail = false)
-        }
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        frame = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        setContentView(frame)
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
+        frame.setOnApplyWindowInsetsListener { _, insets -> onInsets(insets); insets }
+        // Strokes may start at the very edge, so the back gesture stays out of the way.
+        frame.addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ -> v.systemGestureExclusionRects = listOf(Rect(0, 0, r - l, b - t)) }
+        hideBars()
+        if (intent.getBooleanExtra("inspect", false)) WebView.setWebContentsDebuggingEnabled(true) // for tools/test/android.js, over adb
+        if (state == null) take(intent)
+        start()
     }
 
-    /**
-     * Select tool: picks whole meshes, and its button hides the selected ones (hold to show every mesh again).
-     * Polygon tool: picks connected parts, which also keep painting inside them.
-     */
-    private fun setUpSelection() {
-        Input.register(Tool.SELECT, SelectInput(Core.SELECT_MESHES, viewport))
-        Input.register(Tool.POLYGON, SelectInput(Core.SELECT_POLYGONS, viewport))
-        hud.setToolButtons(Tool.SELECT, listOf(ToolButton(
-            Icon.HIDE,
-            onTap = { Core.hideSelectedMeshes(); viewport.requestRender() },
-            onHold = { Core.unhideAllMeshes(); viewport.requestRender() },
-        )))
-        SelectInput.onChanged = { hud.invalidate() }
-        fun overlayFor(tool: Tool) = when (tool) {
-            Tool.SELECT -> Core.SELECT_MESHES
-            Tool.POLYGON, Tool.PAINT -> Core.SELECT_POLYGONS  // painting shows the area it is held to, as in Avi Tools
-            else -> Core.SELECT_NONE
-        }
-        state.onToolChanged = { tool ->
-            Core.selectSetTool(overlayFor(tool))
-            viewport.requestRender()
-        }
-        Core.selectSetTool(overlayFor(state.tool))
-    }
-
-    /**
-     * Loads a project's model off the UI thread, with everything its last save kept: the camera, what is selected
-     * and hidden, the paint and the Builder's meshes. With no saved camera it takes fallbackCamera, or frames the
-     * whole model. A model that will not load sends the user back to the grid.
-     */
-    private fun load(project: Project, fallbackCamera: FloatArray? = null, thumbnail: Boolean, onFail: () -> Unit = {}) {
-        Core.clearModel()
-        BuilderCore.load(runCatching { builderFile(project).readText() }.getOrDefault(""))
-        val view = runCatching { JSONObject(viewFile(project).readText()) }.getOrNull()
-        val camera = view?.optJSONArray("camera")?.let { a ->
-            if (a.length() == 6) FloatArray(6) { a.getDouble(it).toFloat() } else null
-        } ?: fallbackCamera
-        val selection = view?.optString("selection").orEmpty()
-        viewport.requestRender()
-        io.execute {
-            val ok = Core.loadModel(project.model.path)
-            if (ok) { if (camera != null) Core.setCamera(camera) else Core.frameModel() }
-            if (ok && selection.isNotEmpty()) Core.selectionLoad(selection)
-            // A project from Unity starts with the layers Unity sent, until it has its own save.
-            if (ok && !Core.paintLoad(project.paint.path) && project.fromUnity) Core.paintImportLayers(project.dir.path)
-            main.post {
-                if (!ok) {
-                    if (state.project == project.id) state.project = null
-                    onFail()
-                    hud.setMenu(true)
-                    return@post
-                }
-                setAvatarButtons(project)
-                viewport.requestRender()
-                if (thumbnail) saveThumbnail(project)
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun start() {
+        ready = false
+        web = WebView(this).apply {
+            setBackgroundColor(Color.BLACK)
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            isLongClickable = false
+            setOnLongClickListener { true }
+            isHapticFeedbackEnabled = true
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                allowFileAccess = false
+                textZoom = 100
+                setSupportZoom(false)
             }
+            addJavascriptInterface(Host(), "AndroidHost")
+            webViewClient = Client()
+            webChromeClient = Chrome()
         }
+        frame.addView(web, FrameLayout.LayoutParams(-1, -1))
+        web.loadUrl("$ORIGIN/index.html")
     }
 
-    /** Avatar tool: a project that came from Unity gets a button that sends it back. */
-    private fun setAvatarButtons(project: Project) {
-        hud.setToolButtons(Tool.AVATAR,
-            if (project.fromUnity) listOf(ToolButton(Icon.SEND, onTap = { sendToUnity(project) })) else emptyList())
-    }
-
-    /** Saves, packs the paint and builder meshes into a .mavi file, then asks where to put it. */
-    private fun sendToUnity(project: Project) {
-        if (exporting) return
-        exporting = true
-        saveAll()
-        io.execute {  // after the save's own writes, which are queued on the same thread
-            val file = runCatching { packForUnity(project) }.getOrNull()
-            main.post {
-                exporting = false
-                if (file == null) return@post
-                pendingExport = file
-                val pick = Intent(Intent.ACTION_CREATE_DOCUMENT)
-                    .addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("application/octet-stream")
-                    .putExtra(Intent.EXTRA_TITLE, "${project.name}.mavi")
-                @Suppress("DEPRECATION")
-                runCatching { startActivityForResult(pick, SAVE_MAVI) }
-            }
-        }
-    }
-
-    /** What Unity's Receive from Phone reads: manifest.json, builder.txt and paint/. IO thread. */
-    private fun packForUnity(project: Project): File {
-        val paintDir = File(cacheDir, "mavi-paint")
-        paintDir.deleteRecursively()
-        if (!Core.paintExport(paintDir.path)) error("paint")
-        val out = File(cacheDir, "send.mavi")
-        ZipOutputStream(out.outputStream().buffered()).use { zip ->
-            fun add(name: String, file: File) {
-                zip.putNextEntry(ZipEntry(name))
-                file.inputStream().use { it.copyTo(zip) }
-                zip.closeEntry()
-            }
-            add("manifest.json", File(project.dir, "manifest.json"))
-            builderFile(project).takeIf { it.exists() }?.let { add("builder.txt", it) }
-            paintDir.listFiles()?.sortedBy { it.name }?.forEach { add("paint/" + it.name, it) }
-        }
-        paintDir.deleteRecursively()
-        return out
-    }
-
-    /** A project's tile cover: the view at its last save. */
-    private fun saveThumbnail(project: Project) {
-        viewport.capture(THUMB) { bmp -> io.execute { writePng(bmp, project.thumbnail) } }
-    }
-
-    private fun writeText(text: String, target: File) {
-        runCatching {
-            val tmp = File(target.parentFile, target.name + ".tmp")
-            tmp.outputStream().use { it.write(text.toByteArray()); it.fd.sync() }
-            tmp.renameTo(target)
-        }
-    }
-
-    private fun writePng(bmp: Bitmap, target: File) {
-        runCatching {
-            val tmp = File(target.parentFile, target.name + ".tmp")
-            tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it); it.fd.sync() }
-            tmp.renameTo(target)
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun goFullscreen() {
-        if (Build.VERSION.SDK_INT >= 28) {
-            window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-        }
+    private fun hideBars() {
         if (Build.VERSION.SDK_INT >= 30) {
-            window.setDecorFitsSystemWindows(false)
-            window.insetsController?.let {
-                it.hide(WindowInsets.Type.systemBars())
-                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            window.insetsController?.apply {
+                systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsets.Type.systemBars())
             }
         } else {
-            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         }
     }
 
-    /** Keeps the UI clear of camera cutouts and rounded screen corners. */
-    @Suppress("DEPRECATION")
-    private fun readInsets(insets: WindowInsets) {
-        if (Build.VERSION.SDK_INT >= 30) {
-            val i = insets.getInsets(WindowInsets.Type.displayCutout() or WindowInsets.Type.systemBars())
-            hud.insetLeft = i.left.toFloat(); hud.insetTop = i.top.toFloat()
-            hud.insetRight = i.right.toFloat(); hud.insetBottom = i.bottom.toFloat()
-        } else if (Build.VERSION.SDK_INT >= 28) {
-            val c = insets.displayCutout
-            hud.insetLeft = (c?.safeInsetLeft ?: 0).toFloat(); hud.insetTop = (c?.safeInsetTop ?: 0).toFloat()
-            hud.insetRight = (c?.safeInsetRight ?: 0).toFloat(); hud.insetBottom = (c?.safeInsetBottom ?: 0).toFloat()
+    /** Tells the page how far the camera cutout reaches in, and lifts it above the keyboard. */
+    private fun onInsets(insets: WindowInsets) {
+        val d = resources.displayMetrics.density
+        val cut = insets.displayCutout
+        insetCss = "document.documentElement.style.setProperty('--st','${(cut?.safeInsetTop ?: 0) / d}px');" +
+            "document.documentElement.style.setProperty('--sb','${(cut?.safeInsetBottom ?: 0) / d}px')"
+        if (Build.VERSION.SDK_INT >= 30) frame.setPadding(0, 0, 0, insets.getInsets(WindowInsets.Type.ime()).bottom)
+        if (ready) web.evaluateJavascript(insetCss, null)
+    }
+
+    override fun onWindowFocusChanged(focus: Boolean) {
+        super.onWindowFocusChanged(focus)
+        if (focus) hideBars()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        take(intent)
+        if (ready) openShared()
+    }
+
+    private fun take(i: Intent?) {
+        shared = when (i?.action) {
+            Intent.ACTION_VIEW -> i.data
+            Intent.ACTION_SEND ->
+                if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                else @Suppress("DEPRECATION") i.getParcelableExtra(Intent.EXTRA_STREAM)
+            else -> null
+        } ?: shared
+    }
+
+    private fun openShared() {
+        val uri = shared ?: return
+        web.evaluateJavascript("appOpen('$ORIGIN/shared?${System.nanoTime()}',${JSONObject.quote(nameOf(uri))})", null)
+    }
+
+    private fun nameOf(uri: Uri): String {
+        try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0)?.let { n -> return n }
+            }
+        } catch (_: Exception) {
         }
+        return uri.lastPathSegment ?: "avatar.zip"
     }
 
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) goFullscreen()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        viewport.onResume()
-        // The app stays in portrait; held sideways, the model view and the icons turn instead of the buttons moving.
-        Upright.start(this) {
-            viewport.requestRender()
-            hud.invalidate()
-            paint.invalidate()
-            builder.layer.invalidate()
-        }
-    }
-
-    override fun onPause() {
-        Upright.stop()
-        viewport.onPause()
-        super.onPause()
-    }
-
-    @Deprecated("Activity back handling")
+    @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (hud.isMenuOpen && state.project != null) hud.setMenu(false)
-        else @Suppress("DEPRECATION") super.onBackPressed()
+        if (ready) web.evaluateJavascript("appBack()", null) else moveTaskToBack(true)
     }
 
-    // ------------------------------------------------------------------ keyboard
-
-    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
-        if (Input.keyGrab?.invoke(e) == true) return true
-        if (e.action == KeyEvent.ACTION_DOWN && shortcut(e)) return true
-        // Esc is ours alone, so it never falls back to the back key and leaves the app.
-        if (e.keyCode == KeyEvent.KEYCODE_ESCAPE) return true
-        return super.dispatchKeyEvent(e)
-    }
-
-    /** Shared shortcuts first, then the selected tool's keys. */
-    private fun shortcut(e: KeyEvent): Boolean {
-        val code = e.keyCode
-        if (code == KeyEvent.KEYCODE_ESCAPE) {
-            if (e.repeatCount == 0) escape()
-            return true
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        super.onActivityResult(request, result, data)
+        if (request != PICK) return
+        val picked = ArrayList<Uri>()
+        if (result == RESULT_OK && data != null) {
+            val clip = data.clipData
+            if (clip != null) for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let(picked::add)
+            else data.data?.let(picked::add)
         }
-        if (hud.isMenuOpen) return false
-
-        val ctrl = e.isCtrlPressed || e.isMetaPressed
-        if (ctrl && !e.isAltPressed) when (code) {
-            KeyEvent.KEYCODE_Z -> { if (e.isShiftPressed) onRedo() else onUndo(); return true }
-            KeyEvent.KEYCODE_Y -> { onRedo(); return true }
-            KeyEvent.KEYCODE_S -> { if (e.repeatCount == 0) hud.save(); return true }
-        }
-
-        // 1 to 5 pick tools in dock order.
-        val tools = Tool.values()
-        val index = code - KeyEvent.KEYCODE_1
-        if (!ctrl && !e.isAltPressed && !e.isShiftPressed && index in tools.indices) {
-            if (e.repeatCount == 0) setTool(tools[index])
-            return true
-        }
-
-        return Input.of(state.tool)?.onKey(code, e) == true
+        chooser?.onReceiveValue(if (picked.isEmpty()) null else picked.toTypedArray())
+        chooser = null
     }
 
-    /** Esc closes the tool's popup or cancels what it is doing, otherwise goes back from the project list. */
-    private fun escape() {
-        if (!hud.isMenuOpen && Input.of(state.tool)?.onCancel() == true) {
-            viewport.requestRender()
-            hud.invalidate()
-            return
-        }
-        if (hud.isMenuOpen && state.project != null) hud.setMenu(false)
+    override fun onDestroy() {
+        saves.keys.toList().forEach(::abort)
+        frame.removeAllViews()
+        web.destroy()
+        super.onDestroy()
     }
 
-    private fun setTool(tool: Tool) {
-        if (tool == state.tool) return
-        viewport.cancelPress()
-        state.tool = tool
-        hud.invalidate()
-    }
+    private inner class Client : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = !request.url.toString().startsWith(ORIGIN)
 
-    // ------------------------------------------------------------------ Hud.Host
-
-    override fun onUndo() {
-        // The Builder keeps its own history; the other tools share the core's.
-        if (state.tool == Tool.MODEL) { if (BuilderCore.undo()) changed() } else if (Core.undo()) changed()
-    }
-
-    override fun onRedo() {
-        if (state.tool == Tool.MODEL) { if (BuilderCore.redo()) changed() } else if (Core.redo()) changed()
-    }
-
-    private fun changed() {
-        viewport.requestRender()
-        paint.refresh()
-        hud.invalidate()
-    }
-
-    /** Meshes made with the Builder, kept beside the project's model. */
-    private fun builderFile(project: Project) = File(project.dir, "builder.txt")
-
-    /** The project's camera, and what is selected and hidden on its model. */
-    private fun viewFile(project: Project) = File(project.dir, "view.json")
-
-    /** Keeps everything about the open project: paint, Builder meshes, camera, selection and hidden meshes. */
-    private fun saveAll(): Boolean {
-        val camera = Core.getCamera()
-        state.camera = camera
-        state.project?.let { id ->
-            state.project(id)?.let { p ->
-                saveThumbnail(p)
-                io.execute { Core.paintSave(p.paint.path) }
-                val text = BuilderCore.save()
-                io.execute { writeText(text, builderFile(p)) }
-                val view = JSONObject()
-                    .put("version", 1)
-                    .put("camera", JSONArray().apply { camera.forEach { put(it.toDouble()) } })
-                    .put("selection", Core.selectionSave())
-                    .toString(2)
-                io.execute { writeText(view, viewFile(p)) }
-            }
-        }
-        return state.save()
-    }
-
-    override fun onSave(): Boolean = saveAll()
-
-    override fun onOpenProject(project: Project) {
-        state.project = project.id
-        hud.setMenu(false)
-        load(project, thumbnail = false)
-    }
-
-    override fun onCreateProject() {
-        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("*/*")  // .fbx, .blend and .unitypackage have no MIME types every file app agrees on
-        @Suppress("DEPRECATION")
-        runCatching { startActivityForResult(pick, PICK_MODEL) }
-    }
-
-    @Deprecated("Activity result handling")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        @Suppress("DEPRECATION")
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == SAVE_MAVI) {
-            val file = pendingExport ?: return
-            pendingExport = null
-            val uri = data?.data
-            io.execute {
-                if (resultCode == RESULT_OK && uri != null) runCatching {
-                    contentResolver.openOutputStream(uri, "wt")?.use { out -> file.inputStream().use { it.copyTo(out) } }
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
+            val url = request.url
+            if (url.host != HOST) return answer(403)
+            val path = url.path.orEmpty().trimStart('/').ifEmpty { "index.html" }
+            return try {
+                if (path == "shared") {
+                    val stream = shared?.let { contentResolver.openInputStream(it) } ?: return answer(404)
+                    shared = null
+                    WebResourceResponse("application/octet-stream", null, 200, "OK", NO_CACHE, stream)
+                } else {
+                    val type = TYPES[path.substringAfterLast('.')] ?: "application/octet-stream"
+                    WebResourceResponse(type, if (type.startsWith("image")) null else "utf-8", 200, "OK", NO_CACHE, assets.open(path))
                 }
-                file.delete()
+            } catch (_: Exception) {
+                answer(404)
             }
-            return
         }
-        if (requestCode != PICK_MODEL || resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
-        io.execute {
-            val file = displayName(uri) ?: ""
-            val extension = file.substringAfterLast('.', "").lowercase()
-            if (extension !in MODEL_TYPES) return@execute
-            val input = runCatching { contentResolver.openInputStream(uri) }.getOrNull() ?: return@execute
-            val project = state.createProject(file.substringBeforeLast('.'), extension, input) ?: return@execute
-            main.post {
-                state.project = project.id
-                hud.setMenu(false)
-                // Creating a project is its first save, so its tile gets a cover straight away.
-                load(project, thumbnail = true, onFail = { state.deleteProject(project) })
-            }
+
+        private fun answer(code: Int) =
+            WebResourceResponse("text/plain", "utf-8", code, "Unavailable", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+
+        /** Android reclaimed the page's memory: everything is saved, so load it again. */
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            frame.removeView(view)
+            view.destroy()
+            chooser = null
+            start()
+            return true
         }
     }
 
-    private fun displayName(uri: android.net.Uri): String? = runCatching {
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0) else null
+    private inner class Chrome : WebChromeClient() {
+        override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+            chooser?.onReceiveValue(null)
+            chooser = callback
+            val types = params.acceptTypes.filter { it.isNotBlank() }
+            val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = if (types.isNotEmpty() && types.all { it.startsWith("image/") }) "image/*" else "*/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+            }
+            try {
+                @Suppress("DEPRECATION")
+                startActivityForResult(pick, PICK)
+            } catch (_: ActivityNotFoundException) {
+                chooser = null
+                return false
+            }
+            return true
         }
-    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+
+        override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
+            dialog(message, { result.confirm() }, { result.cancel() })
+            return true
+        }
+
+        override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean {
+            dialog(message, { result.confirm() }, { result.cancel() })
+            return true
+        }
+
+        override fun onJsPrompt(view: WebView, url: String, message: String, value: String?, result: JsPromptResult): Boolean {
+            val edit = EditText(this@MainActivity).apply {
+                setText(value)
+                setSingleLine()
+                selectAll()
+            }
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            val box = FrameLayout(this@MainActivity).apply {
+                setPadding(pad, pad / 2, pad, 0)
+                addView(edit)
+            }
+            dialog(message, { result.confirm(edit.text.toString()) }, { result.cancel() }, box)
+            edit.requestFocus()
+            return true
+        }
+
+        private fun dialog(message: String, yes: () -> Unit, no: () -> Unit, content: View? = null) {
+            val d = AlertDialog.Builder(this@MainActivity, R.style.Dialog)
+                .setTitle(message)
+                .setPositiveButton(android.R.string.ok) { _, _ -> yes() }
+                .setNegativeButton(android.R.string.cancel) { _, _ -> no() }
+                .setOnCancelListener { no() }
+                .apply { if (content != null) setView(content) }
+                .create()
+            if (content != null) d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+            d.show()
+        }
+
+        override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+            android.util.Log.println(
+                if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) android.util.Log.ERROR else android.util.Log.INFO,
+                "AviCreator", "${message.message()} (${message.sourceId()}:${message.lineNumber()})",
+            )
+            return true
+        }
+    }
+
+    private fun abort(id: String) {
+        val s = saves.remove(id) ?: return
+        try { s.out.close() } catch (_: IOException) { }
+        try { contentResolver.delete(s.uri, null, null) } catch (_: Exception) { }
+    }
+
+    /** What web/js/host.js calls. Runs on a WebView thread, not the main one. */
+    private inner class Host {
+        @JavascriptInterface
+        fun haptic() = runOnUiThread { web.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+
+        @JavascriptInterface
+        fun ready() = runOnUiThread {
+            ready = true
+            web.evaluateJavascript(insetCss, null)
+            openShared()
+        }
+
+        @JavascriptInterface
+        fun exit() = runOnUiThread { moveTaskToBack(true) }
+
+        @JavascriptInterface
+        fun saveBegin(name: String, mime: String): String? = try {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Avi Creator")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
+            val id = System.nanoTime().toString()
+            saves[id] = Save(uri, contentResolver.openOutputStream(uri)!!.buffered(1 shl 18))
+            id
+        } catch (e: Exception) {
+            android.util.Log.e("AviCreator", "save", e)
+            null
+        }
+
+        @JavascriptInterface
+        fun saveChunk(id: String, base64: String): Boolean = try {
+            saves.getValue(id).out.write(Base64.decode(base64, Base64.DEFAULT))
+            true
+        } catch (e: Exception) {
+            android.util.Log.e("AviCreator", "save", e)
+            false
+        }
+
+        @JavascriptInterface
+        fun saveAbort(id: String) = abort(id)
+
+        @JavascriptInterface
+        fun saveEnd(id: String): String? {
+            val s = saves[id] ?: return null
+            return try {
+                s.out.close()
+                contentResolver.update(s.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                saves.remove(id)
+                s.uri.toString()
+            } catch (e: Exception) {
+                android.util.Log.e("AviCreator", "save", e)
+                abort(id)
+                null
+            }
+        }
+
+        @JavascriptInterface
+        fun share(uri: String) = runOnUiThread {
+            val u = Uri.parse(uri)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = contentResolver.getType(u) ?: "application/octet-stream"
+                putExtra(Intent.EXTRA_STREAM, u)
+                clipData = android.content.ClipData.newRawUri(null, u)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(send, null))
+        }
+    }
 
     private companion object {
-        const val PICK_MODEL = 1
-        const val SAVE_MAVI = 2
-        val MODEL_TYPES = setOf("fbx", "blend", "unitypackage", "mavi")
-        const val THUMB = 512
+        const val HOST = "app.local"
+        const val ORIGIN = "https://$HOST"
+        const val PICK = 1
+        val NO_CACHE = mapOf("Cache-Control" to "no-store")
+        val TYPES = mapOf(
+            "html" to "text/html", "js" to "text/javascript", "css" to "text/css",
+            "png" to "image/png", "svg" to "image/svg+xml", "json" to "application/json",
+        )
     }
 }

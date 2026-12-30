@@ -1,6 +1,7 @@
 .gradle/
 build/
-.cxx/
 local.properties
-*.iml
-.idea/
+*.apk
+!android/gradle/wrapper/gradle-wrapper.jar
+node_modules/
+site/

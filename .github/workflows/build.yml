@@ -1,10 +1,11 @@
-# Builds the Android app on every push to main and keeps the APK as an artifact of the Actions run.
+# On every push to main: tests the painter in a browser, builds and tries the Android app on an emulator, compiles the Unity
+# plugin against Unity's assemblies, then publishes the APK and the VCC listing on GitHub Pages.
 name: Build
 
 on:
   push:
     branches: [main]
-    paths-ignore: [unity/**, .github/workflows/unity.yml, .github/scripts/**]
+    paths-ignore: ["*.md"]
   workflow_dispatch:
 
 permissions:
@@ -14,30 +15,151 @@ concurrency:
   group: build
   cancel-in-progress: false
 
+env:
+  BUILD_NUMBER: ${{ github.run_number }}
+
 jobs:
-  android:
+  web:
     runs-on: ubuntu-latest
-    env:
-      BUILD_NUMBER: ${{ github.run_number }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [paint layers, select path, persist projects, io models]
     steps:
       - uses: actions/checkout@v5
+      - run: pip install --break-system-packages pillow
+      - run: npm install --no-save playwright@1.56.1 && npx playwright install --with-deps chromium-headless-shell
+      - run: for s in ${{ matrix.suite }}; do node tools/test/run.js $s || bad=1; done; exit ${bad:-0}
 
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
-
       - uses: gradle/actions/setup-gradle@v5
-
-      - name: Build APK
+      - run: ./gradlew --no-daemon assembleRelease
         working-directory: android
-        run: ./gradlew --no-daemon assembleRelease
-
-      - name: Name the APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk "MobileAviCreator-0.1.$BUILD_NUMBER.apk"
-
       - uses: actions/upload-artifact@v5
         with:
-          name: MobileAviCreator-0.1.${{ github.run_number }}
-          path: MobileAviCreator-0.1.${{ github.run_number }}.apk
+          name: AviCreator
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
+  emulator:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: AviCreator
+      - run: pip install --break-system-packages pillow
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: node tools/test/android.js app-release.apk
+
+  unity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      UNITY_VERSION: 2022.3.22f1
+      UNITY_CHANGESET: 887be4894c44
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 .github/scripts/check_meta.py
+      - name: Cache Unity reference assemblies
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/unity-ref
+          key: unity-ref-${{ env.UNITY_VERSION }}-v1
+      - name: Download Unity reference assemblies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/unity-ref
+          curl -fsSL "https://download.unity3d.com/download_unity/$UNITY_CHANGESET/LinuxEditorInstaller/Unity.tar.xz" | tar -xJ -C ~/unity-ref --wildcards \
+            'Editor/Data/Managed/UnityEngine/*' 'Editor/Data/UnityReferenceAssemblies/unity-4.8-api/*'
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+      - name: Compile the plugin
+        run: |
+          export CSC=$(find "$DOTNET_ROOT" /usr/share/dotnet -path '*Roslyn/bincore/csc.dll' 2>/dev/null | sort | tail -1)
+          python3 .github/scripts/compile_check.py ~/unity-ref/Editor/Data
+      - name: Try the plugin's zip code
+        run: python3 tools/test/zip_check.py
+
+  publish:
+    needs: [android, unity]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: AviCreator
+      - run: python3 .github/scripts/build_site.py app-release.apk site
+        env:
+          REPO: ${{ github.repository }}
+          VERSION: 1.0.${{ github.run_number }}
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      # The artifact list can lag a moment behind the upload.
+      - run: sleep 30
+      - id: deploy
+        uses: actions/deploy-pages@v4
+      - name: Check the public links
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, time, urllib.request
+          site = "${{ steps.deploy.outputs.page_url }}".rstrip("/")
+          def get(u):
+              with urllib.request.urlopen(urllib.request.Request(u, headers={"Cache-Control": "no-cache"}), timeout=60) as r: return r.headers.get("content-type"), r.read()
+          want = hashlib.sha256(open("app-release.apk", "rb").read()).hexdigest()
+          for i in range(20):
+              kind, apk = get(f"{site}/AviCreator.apk?{i}")
+              if hashlib.sha256(apk).hexdigest() == want: break
+              time.sleep(15)
+          else: raise SystemExit("The published APK is not this build")
+          print("APK", f"{site}/AviCreator.apk", kind, len(apk))
+          l = json.loads(get(f"{site}/index.json")[1])
+          for p in l["packages"].values():
+              for v, e in p["versions"].items():
+                  assert hashlib.sha256(get(e["url"])[1]).hexdigest() == e["zipSHA256"], v
+                  print("Plugin", v, e["url"])
+          print("Listing", l["url"])
+          PY
