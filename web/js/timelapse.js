@@ -2,18 +2,18 @@
 // Export encodes H.264 (or VP9) with WebCodecs and writes the MP4 container here.
 import { S, H, say, onChange } from './doc.js';
 import { DB } from './db.js';
+import { shot } from './view.js';
 
 const MAX = 8000, W = 720, key = i => `${S.p.id}/tl/${String(i).padStart(7, '0')}`;
 export const TL = { want: false, last: -1, lastT: 0, busy: false };
 export const count = () => S.p?.tl?.n || 0;
 const st = () => S.p.tl ||= { n: 0, every: 1, seen: 0, on: true };
-/** Called by the frame loop right after drawing; copies the canvas when an edit happened or a stroke is under way. */
+/** Called by the frame loop right after drawing; takes a picture when an edit happened or a stroke is under way. */
 export function tick(canvas) {
   if (!S.p || S.busy || !TL.want || TL.busy) return; TL.want = false; const t = st(); if (!t.on || (t.seen++ % t.every)) return;
   if (!t.w) { t.w = W; t.h = Math.min(1600, Math.round(W * canvas.height / canvas.width / 2) * 2); }
-  const c = document.createElement('canvas'); c.width = t.w; c.height = t.h; const k = Math.min(t.w / canvas.width, t.h / canvas.height), g = c.getContext('2d'); g.drawImage(canvas, 0, 0, 1, 1, 0, 0, t.w, t.h); g.drawImage(canvas, (t.w - canvas.width * k) / 2, (t.h - canvas.height * k) / 2, canvas.width * k, canvas.height * k);
   const p = S.p; TL.busy = true; TL.lastT = performance.now();
-  TL.job = new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.82)).then(async b => { if (S.p !== p || !b) return; await DB.put(key(t.n), b); t.n++; if (t.n >= MAX) await thin(t); }).catch(e => console.warn('timelapse', e)).finally(() => { TL.busy = false; });
+  TL.job = shot(t.w, t.h).then(async b => { if (S.p !== p || !b) return; await DB.put(key(t.n), b); t.n++; if (t.n >= MAX) await thin(t); }).catch(e => console.warn('timelapse', e)).finally(() => { TL.busy = false; });
 }
 async function thin(t) { // long projects: keep every second frame and record half as often
   const pid = S.p.id, keys = await DB.keys(pid + '/tl/'); let n = 0;

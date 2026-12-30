@@ -12,7 +12,7 @@ const VS = `layout(location=0) in vec3 aP;layout(location=1) in vec3 aN;layout(l
 void main(){vP=aP;vN=aN;vU=aU*uST.xy+uST.zw;if(uFlat==1){gl_Position=vec4((vU-uUV.xy)*uUV.zw,0,1);return;}gl_Position=uVP*vec4(aP+aN*uPush,1);gl_Position.z-=uZ*gl_Position.w;}`;
 const FS = `in vec3 vP;in vec3 vN;in vec2 vU;out vec4 o;uniform sampler2D uC,uE,uG,uNM,uMM;uniform vec4 uTint,uETint;uniform vec4 uSTC,uSTE,uSTN,uSTM;uniform vec3 uEye,uL;uniform int uMode,uHasC,uHasE,uHasG,uHasN,uHasM,uAlpha,uOnly;uniform float uCut,uShadow,uSoft,uEdge,uRim,uSpec,uEm,uAmb;
 vec2 T(vec4 s){return vU*s.xy+s.zw;}
-void main(){vec4 c=uHasC==1?texture(uC,T(uSTC))*uTint:uTint;float al=c.a;if(uAlpha==1){al=clamp((al-uCut)/max(fwidth(al),1e-4)+.5,0.,1.);if(al<.5)discard;al=1.;}else if(uAlpha==0)al=1.;else if(al<.004)discard;
+void main(){if(uOnly==1&&uAlpha==0&&uHasE==0&&uHasG==0){o=vec4(0,0,0,1);return;}vec4 c=uHasC==1?texture(uC,T(uSTC))*uTint:uTint;float al=c.a;if(uAlpha==1){al=clamp((al-uCut)/max(fwidth(al),1e-4)+.5,0.,1.);if(al<.5)discard;al=1.;}else if(uAlpha==0)al=1.;else if(al<.004)discard;
  vec3 em=vec3(0);if(uHasE==1)em+=texture(uE,T(uSTE)).rgb*uETint.rgb*uETint.a;if(uHasG==1)em+=texture(uG,T(uSTC)).rgb;em*=uEm;
  if(uOnly==1){o=vec4(em,1);return;}
  vec3 V=normalize(uEye-vP),n=normalize(vN);if(!gl_FrontFacing)n=-n;
@@ -34,13 +34,18 @@ const FS_ADD = `in vec2 vU;uniform sampler2D uS;uniform float uK;out vec4 o;void
 const FS_UVBG = `in vec2 vU;uniform vec4 uUV;uniform sampler2D uC,uG;uniform int uHasG;uniform vec2 uRes;out vec4 o;void main(){vec2 u=(vU*2.-1.)/uUV.zw+uUV.xy;if(u.x<0.||u.y<0.||u.x>1.||u.y>1.)discard;vec4 c=texture(uC,u);vec2 g=floor(gl_FragCoord.xy/uRes);float k=mod(g.x+g.y,2.)*.12+.3;vec3 r=mix(vec3(k),c.rgb,.35+.65*c.a);if(uHasG==1)r+=texture(uG,u).rgb;o=vec4(r,1);}`;
 const FS_CAP = `in vec3 vP;in vec3 vN;in vec2 vU;out vec4 o;uniform sampler2D uC;uniform highp isampler2D uOff;uniform int uUse;void main(){vec2 u=fract(vU);if(uUse==1){ivec2 s=textureSize(uC,0),p=min(ivec2(u*vec2(s)),s-1);p=clamp(p+texelFetch(uOff,p,0).xy,ivec2(0),s-1);o=texelFetch(uC,p,0);}else o=vec4(texture(uC,vU).rgb,1);}`;
 
+const FS_SHOT = `in vec2 vU;uniform sampler2D uS;uniform vec2 uK,uD;uniform float uBg;out vec4 o;void main(){vec2 u=(vec2(vU.x,1.-vU.y)-.5)*uK+.5;if(u.x<0.||u.y<0.||u.x>1.||u.y>1.){o=vec4(vec3(uBg),1);return;}o=vec4((texture(uS,u+uD).rgb+texture(uS,u-uD).rgb+texture(uS,u+uD*vec2(1,-1)).rgb+texture(uS,u-uD*vec2(1,-1)).rgb)*.25,1);}`;
+
 let uploaded = null, P, vao, buf = {}, groups = [], lineCount = 0, selCount = 0, stroked = null, bloomA, bloomB, bloomC, cap;
 export function initView(canvas) {
   V.canvas = canvas; P = { mesh: program(VS, FS), col: program(VS, FS_COL), blur: program(VS_FS, FS_BLUR), add: program(VS_FS, FS_ADD), uv: program(VS_FS, FS_UVBG), cap: program(VS, FS_CAP) };
   P.empty = gl.createVertexArray();
 }
+let detail = 1; // share of the full resolution, lowered only while things move
+export function setDetail(k) { if (k !== detail) { detail = k; resize(); } }
+export const getDetail = () => detail;
 export function resize() {
-  const c = V.canvas, dpr = Math.min(window.devicePixelRatio || 1, 3), r = c.getBoundingClientRect(), w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+  const c = V.canvas, dpr = Math.min(window.devicePixelRatio || 1, 3), r = c.getBoundingClientRect(), w = Math.max(1, Math.round(r.width * dpr * detail)), h = Math.max(1, Math.round(r.height * dpr * detail));
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } V.w = r.width; V.h = r.height; V.dpr = dpr; redraw();
 }
 /** Uploads the model once; index buffers are rebuilt when faces are hidden, shown or selected. */
@@ -133,16 +138,31 @@ export function draw(time) {
   gl.disable(gl.DEPTH_TEST);
 }
 function overlays(z) {
-  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); const c = P.col.use().m4('uVP', V.vp).f('uPush', 0).f('uZ', z).f('uT', 9 * V.dpr);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); const c = P.col.use().m4('uVP', V.vp).f('uPush', 0).f('uZ', z).f('uT', 9 * V.dpr * detail);
   if (selCount && !S.stroke && !S.quietSel) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buf.s); c.i('uStripe', 1).f4('uCol', [1, 1, 1, 0.5]); gl.drawElements(gl.TRIANGLES, selCount, gl.UNSIGNED_INT, 0); }
   if (V.uvMode ? LOOK.uvWire : LOOK.wire) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buf.l); c.i('uStripe', 0).f4('uCol', [1, 1, 1, V.uvMode ? 0.28 : 0.35]); gl.drawElements(gl.LINES, lineCount, gl.UNSIGNED_INT, 0); }
   gl.depthMask(true); gl.disable(gl.BLEND);
 }
 function drawUV() {
   const t = curTex(), c = t && shown(t.id); if (!c) return; const m = uvMat(), g = shownGlow(t.id), p = S.p.materials.flatMap(x => x.props).find(x => x.tex === t.id); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.bindVertexArray(P.empty);
-  P.uv.use().f4('uUV', m).tex('uC', c).tex('uG', g).i('uHasG', g ? 1 : 0).f2('uRes', 12 * V.dpr, 12 * V.dpr); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  P.uv.use().f4('uUV', m).tex('uC', c).tex('uG', g).i('uHasG', g ? 1 : 0).f2('uRes', 12 * V.dpr * detail, 12 * V.dpr * detail); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   // only this texture's triangles have lines and selection here
   gl.bindVertexArray(vao); P.col.use().i('uFlat', 1).f4('uUV', m).f4('uST', p?.st || [1, 1, 0, 0]); overlays(0); P.col.use().i('uFlat', 0).f4('uST', [1, 1, 0, 0]);
+}
+
+/* ---------- pictures of the view ---------- */
+let full = null, worker = null, jobs = new Map(), jobN = 0;
+/** A JPEG of what was just drawn. Everything slow happens beside the drawing: the GPU copies when it gets to it, a worker compresses. */
+export async function shot(w, h, { cover = false, q = 0.82 } = {}) {
+  const W = V.canvas.width, H = V.canvas.height, kx = w / W, ky = h / H, k = cover ? Math.max(kx, ky) : Math.min(kx, ky); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  if (!full || full.w !== W || full.h !== H) { free(full); full = texture(W, H, gl.RGB8, { linear: true }); } gl.activeTexture(gl.TEXTURE15); gl.bindTexture(gl.TEXTURE_2D, full); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, W, H);
+  const t = texture(w, h), buf = gl.createBuffer(); P.shot ||= program(VS_FS, FS_SHOT); target(t); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.bindVertexArray(P.empty);
+  P.shot.use().tex('uS', full).f2('uK', kx / k, ky / k).f2('uD', 0.25 / (W * k), 0.25 / (H * k)).f('uBg', LOOK.bg); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buf); gl.bufferData(gl.PIXEL_PACK_BUFFER, w * h * 4, gl.STREAM_READ); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); free(t); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  while (gl.clientWaitSync(sync, 0, 0) === gl.TIMEOUT_EXPIRED) { await new Promise(r => setTimeout(r, 4)); if (gl.isContextLost()) return null; }
+  const px = new Uint8Array(w * h * 4); gl.deleteSync(sync); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buf); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, px); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); gl.deleteBuffer(buf);
+  if (!worker) { worker = new Worker(new URL('./jpeg.js', import.meta.url)); worker.onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); data.blob ? j.ok(data.blob) : j.no(new Error(data.error)); }; worker.onerror = e => { for (const j of jobs.values()) j.no(new Error(e.message || 'worker')); jobs.clear(); }; }
+  return new Promise((ok, no) => { const id = ++jobN; jobs.set(id, { ok, no }); worker.postMessage({ id, w, h, px: px.buffer, q }, [px.buffer]); });
 }
 
 /* ---------- what a stroke needs from the screen ---------- */

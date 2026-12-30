@@ -271,6 +271,12 @@ function adjusted(c, l, own, src, st, tiles, w, h, T) {
   for (const x of own) { const m = x.mask && x.mask.on && T(x.mask.px); adjust(c, x); c.i('uOut', 5).i('uStraight', l.type === 'base' ? 1 : 0).f('uOpacity', x.opacity).i('uHasMask', m ? 1 : 0).tex('uMask', m || whiteTex).tex('uSrc', a); strokeUniforms(c, st?.layer === x.id ? st : null); target(b); quads(c, tiles, w, h); [a, b] = [b, a]; }
   return a;
 }
+// While a stroke is going on nothing below its layer changes, so that part is flattened once per tile and kept.
+const under = { tex: null, st: null, ok: new Set() };
+/** How many layers a stroke leaves untouched at the bottom. */
+function below(list, st) {
+  let k = list.findIndex(l => l.id === st.layer || (l.group && l.group === st.layer)); if (k < 0) return 0; const o = belowOf(list, k); if (o) k = list.indexOf(o); let n = 0; for (let i = 0; i < k; i++) if (list[i].visible && list[i].type !== 'group') n++; return n > 1 ? k : 0;
+}
 /** Flattens a texture's layers into stack.comp for the given tiles, with the stroke in progress on top of its layer. */
 export function composite(tx, stack, tiles, st, only) {
   if (!tiles.size) return;
@@ -279,16 +285,21 @@ export function composite(tx, stack, tiles, st, only) {
   const glowAny = !only && tx.layers.some(l => l.glow && l.visible);
   const run = glow => {
     let [A, B] = accum; const bg = glow ? [0, 0, 0, 1] : [...tx.bg, tx.clear ? 0 : 1];
-    c.use().tex('uDst', whiteTex).tex('uSrc', whiteTex).i('uOut', 0).i('uKind', 9).f4('uSolid', only ? [0, 0, 0, 0] : bg).i2('uDimI', w, h).tex('uOff', stack.off).i('uAlphaPaint', tx.alphaPaint ? 1 : 0); target(A); quads(c, tiles, w, h); if (only) c.i('uOut', 4);
+    c.use().tex('uDst', whiteTex).tex('uSrc', whiteTex).i('uOut', 0).i('uKind', 9).f4('uSolid', only ? [0, 0, 0, 0] : bg).i2('uDimI', w, h).tex('uOff', stack.off).i('uAlphaPaint', tx.alphaPaint ? 1 : 0); if (only) c.i('uOut', 4);
+    const keep = st && !only && !glow ? below(tx.layers, st) : 0; let miss = tiles;
+    if (keep) { if (under.st !== st) { under.st = st; under.ok.clear(); } if (!under.tex || under.tex.w !== w || under.tex.h !== h) { free(under.tex); under.tex = texture(w, h); under.ok.clear(); } miss = new Set([...tiles].filter(t => !under.ok.has(t))); }
+    if (miss.size) { target(A); quads(c, miss, w, h); }
+    let area = miss; // the tiles being worked on: first those the kept part lacks, then all
     let clipBase = null, seen = false;
     tx.layers.forEach((l, li) => {
+      if (keep && li === keep) { if (miss.size) { copyTiles(A, under.tex, miss); for (const t of miss) under.ok.add(t); } A = under.tex; B = accum[0]; area = tiles; c.use().i2('uDimI', w, h).tex('uOff', stack.off); }
       if (l.type === 'group' || (only && !only.list.includes(l))) return;
       const g = l.group && groups.get(l.group); if (!l.clip) clipBase = l;
       if (!l.visible || (g && !g.visible) || belowOf(tx.layers, li)) return;
       if (l.clip && clipBase && !clipBase.visible) return;
       if (glow) { if (l.glow) seen = true; else if (!seen || l.blend || l.type === 'adjust') return; }
       const solid = l.type === 'fill' && l.fill.kind === 'solid', src = solid || l.type === 'adjust' ? null : T(l.px); if (!solid && l.type !== 'adjust' && !src) return;
-      const own = tx.layers.filter((a, i) => a.visible && i > li && belowOf(tx.layers, i) === l && (!only || only.list.includes(a))), pre = own.length ? adjusted(c, l, own, src, st, tiles, w, h, T) : null; c.i('uOut', only ? 4 : 0);
+      const own = tx.layers.filter((a, i) => a.visible && i > li && belowOf(tx.layers, i) === l && (!only || only.list.includes(a))), pre = own.length && area.size ? adjusted(c, l, own, src, st, area, w, h, T) : null; if (!area.size) return; c.i('uOut', only ? 4 : 0);
       c.i('uKind', l.type === 'base' ? 0 : solid && !pre ? 2 : l.type === 'adjust' ? 3 : 1).i('uGlow', glow ? (l.glow ? 2 : 1) : 0).i('uBlend', l.blend || 0)
         .f('uOpacity', l.opacity * (g ? g.opacity : 1));
       adjust(c, l); if (solid) c.f4('uSolid', [...l.fill.color, 1]);
@@ -297,7 +308,7 @@ export function composite(tx, stack, tiles, st, only) {
       const cb = l.clip && clipBase !== l ? clipBase : null, cs = cb && cb.type !== 'base' && !(cb.type === 'fill' && cb.fill.kind === 'solid') && T(cb.px), cm = cb && cb.mask && cb.mask.on && T(cb.mask.px);
       c.i('uHasClip', cs ? 1 : 0).i('uHasClipMask', cm ? 1 : 0).f('uClipA', cb ? cb.opacity : 1).tex('uClip', cs || whiteTex).tex('uClipMask', cm || whiteTex);
       const onG = st?.mask && GM && st.layer === g.id; strokeUniforms(c, st && ((st.layer === l.id && !(pre && !st.mask)) || onG) ? st : null); if (onG) c.i('uST', 2);
-      c.tex('uSrc', pre || src || whiteTex).tex('uDst', A); target(B); quads(c, tiles, w, h); [A, B] = [B, A];
+      c.tex('uSrc', pre || src || whiteTex).tex('uDst', A); target(B); quads(c, area, w, h); [A, B] = [B, A === under.tex ? accum[1] : A];
     });
     if (only) { copyTiles(A, only.px.tex, tiles); only.px.touch(tiles); return; }
     const out = glow ? stack.glow : stack.comp;

@@ -10,6 +10,8 @@ Texture painting for VRChat avatars on Android.
 
 ## Mouse and keyboard
 
+Works upright and in landscape.
+
 | | |
 | --- | --- |
 | Left / right / middle drag, wheel | Paint / orbit / pan / zoom |

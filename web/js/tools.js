@@ -339,7 +339,7 @@ export function setTool(t) { if (t !== T.tool && t !== 'pick' && T.tool !== 'pic
 
 /* ---------- 2D overlay: cursor, handles, loupe ---------- */
 export function drawOverlay(c) {
-  const d = V.dpr, w = V.w, h = V.h; c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, w, h); if (!S.model) return; View.updateCam(); c.lineWidth = 1.5;
+  const d = Math.min(V.dpr, 2), w = V.w, h = V.h; c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, w, h); if (!S.model) return; View.updateCam(); c.lineWidth = 1.5;
   const line = (pts, close) => { c.beginPath(); let pen = false; for (const p of pts) { if (!p) { pen = false; continue; } pen ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]); pen = true; } if (close) c.closePath(); c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,.55)'; c.stroke(); c.lineWidth = 1.5; c.strokeStyle = '#fff'; c.stroke(); };
   const ring = (p, n, r) => { const t = norm(cross(Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], n)), b = cross(n, t), o = []; for (let i = 0; i <= 40; i++) { const a = i / 40 * 6.2832; o.push(View.project(add(p, add(mul(t, Math.cos(a) * r), mul(b, Math.sin(a) * r))))); } line(o); };
   const flatRing = (x, y, r) => line(Array.from({ length: 41 }, (_, i) => [x + Math.cos(i / 40 * 6.2832) * r, y + Math.sin(i / 40 * 6.2832) * r]));
