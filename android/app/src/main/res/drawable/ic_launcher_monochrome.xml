@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same head for themed icons, which only use its opacity -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#ffffffff" android:strokeColor="#ffffffff" android:strokeWidth="0" android:pathData="M34.45,28.50 L47.20,44.65 L34.45,52.30 Z" />
+    <path android:fillColor="#70ffffff" android:strokeColor="#70ffffff" android:strokeWidth="0" android:pathData="M73.55,28.50 L60.80,44.65 L73.55,52.30 Z" />
+    <path android:fillColor="#b0ffffff" android:strokeColor="#b0ffffff" android:strokeWidth="0" android:pathData="M34.45,28.50 L34.45,52.30 L31.05,57.40 Z" />
+    <path android:fillColor="#38ffffff" android:strokeColor="#38ffffff" android:strokeWidth="0" android:pathData="M73.55,28.50 L73.55,52.30 L76.95,57.40 Z" />
+    <path android:fillColor="#f0ffffff" android:strokeColor="#f0ffffff" android:strokeWidth="0" android:pathData="M47.20,44.65 L54.00,47.20 L54.00,60.80 Z" />
+    <path android:fillColor="#80ffffff" android:strokeColor="#80ffffff" android:strokeWidth="0" android:pathData="M60.80,44.65 L54.00,47.20 L54.00,60.80 Z" />
+    <path android:fillColor="#d8ffffff" android:strokeColor="#d8ffffff" android:strokeWidth="0" android:pathData="M47.20,44.65 L54.00,60.80 L34.45,52.30 Z" />
+    <path android:fillColor="#60ffffff" android:strokeColor="#60ffffff" android:strokeWidth="0" android:pathData="M60.80,44.65 L54.00,60.80 L73.55,52.30 Z" />
+    <path android:fillColor="#c0ffffff" android:strokeColor="#c0ffffff" android:strokeWidth="0" android:pathData="M34.45,52.30 L54.00,60.80 L44.65,69.30 Z" />
+    <path android:fillColor="#48ffffff" android:strokeColor="#48ffffff" android:strokeWidth="0" android:pathData="M73.55,52.30 L54.00,60.80 L63.35,69.30 Z" />
+    <path android:fillColor="#90ffffff" android:strokeColor="#90ffffff" android:strokeWidth="0" android:pathData="M31.05,57.40 L34.45,52.30 L44.65,69.30 Z" />
+    <path android:fillColor="#2cffffff" android:strokeColor="#2cffffff" android:strokeWidth="0" android:pathData="M76.95,57.40 L73.55,52.30 L63.35,69.30 Z" />
+    <path android:fillColor="#ffffffff" android:strokeColor="#ffffffff" android:strokeWidth="0" android:pathData="M54.00,60.80 L44.65,69.30 L54.00,79.50 Z" />
+    <path android:fillColor="#8cffffff" android:strokeColor="#8cffffff" android:strokeWidth="0" android:pathData="M54.00,60.80 L63.35,69.30 L54.00,79.50 Z" />
+</vector>
