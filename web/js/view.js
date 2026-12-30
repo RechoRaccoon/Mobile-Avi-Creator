@@ -4,7 +4,7 @@ import { S, propOf, shown, shownGlow, curTex, ctxOf, redraw } from './doc.js';
 import { E } from './engine.js';
 import { perspective, lookAt, mmul, minv, xf, norm, sub, add, mul, mad, cross, dist, clamp, dot } from './math.js';
 
-export const cam = { yaw: 0, pitch: 0.05, dist: 3, target: [0, 1, 0], fov: 35, uv: { x: 0.5, y: 0.5, z: 1 }, vy: 0, vp: 0 };
+export const cam = { yaw: 0, pitch: 0.05, dist: 3, target: [0, 1, 0], fov: 35, uv: { x: 0.5, y: 0.5, z: 1 } };
 export const V = { w: 1, h: 1, dpr: 1, uvMode: false, vp: null, inv: null, eye: null, near: 0.01, far: 100, canvas: null };
 export const LOOK = { pivotPoint: false, mode: 'poiyomi', bg: 0.13, wire: false, light: 35, lightY: 40, shadow: 0.45, soft: 0.12, edge: 0.45, rim: 0.12, outline: 0, spec: 0.3, emission: 1, bloom: 0.6, ambient: 0.35, uvWire: true, normals: true };
 

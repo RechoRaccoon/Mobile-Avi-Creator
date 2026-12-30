@@ -282,7 +282,7 @@ const start1 = (e, x, y) => {
   mode = 'stroke'; brushStart(x, y, pr, hit, t === 'smudge' ? T.smudge.mode : t); if (t === 'brush' && !isMouse) hold = holdTimer(() => { if (mode === 'stroke' && ptr.size === 1 && tap && tap.move < 3.5) { strokeCancel(); mode = 'pick'; ui.haptic(); loupe(tap.x, tap.y); } });
 };
 function loupe(x, y) { const c = pickColor(x, y); input.loupe = { x, y, c: c || input.loupe?.c || T.color }; ui.dirty = true; }
-function beginNav() { cam.vy = cam.vp = 0; if (S.model && !V.uvMode) { View.updateCam(); const h = View.pick(V.w / 2, V.h / 2); if (h) { cam.dist = Math.max(dist(h.p, V.eye), S.model.size * 0.002); cam.target = h.p.map((c, i) => V.eye[i] - V.dir[i] * cam.dist); } else { const d = dot(sub(V.eye, S.model.center), V.dir); if (d > 0) { cam.dist = d; cam.target = mad(V.eye, V.dir, -d); } } View.setPivot(LOOK.pivotPoint && h ? h.p : null); } }
+function beginNav() { if (S.model && !V.uvMode) { View.updateCam(); const h = View.pick(V.w / 2, V.h / 2); if (h) { cam.dist = Math.max(dist(h.p, V.eye), S.model.size * 0.002); cam.target = h.p.map((c, i) => V.eye[i] - V.dir[i] * cam.dist); } else { const d = dot(sub(V.eye, S.model.center), V.dir); if (d > 0) { cam.dist = d; cam.target = mad(V.eye, V.dir, -d); } } View.setPivot(LOOK.pivotPoint && h ? h.p : null); } }
 const cen = () => { let x = 0, y = 0; for (const p of ptr.values()) { x += p.x; y += p.y; } return [x / ptr.size, y / ptr.size]; };
 const spread = () => { const c = cen(); let d = 0; for (const p of ptr.values()) d += Math.hypot(p.x - c[0], p.y - c[1]); return d / ptr.size; };
 const resetG = () => { g = { c: cen(), s: spread(), n: ptr.size }; };
@@ -309,7 +309,7 @@ function move(e) {
   p.x = x; p.y = y;
   if (mode === 'wait') { if (['brush', 'erase', 'smudge'].includes(T.tool) && View.pick(x, y)) start1(e, x, y); return; }
   if (mode === 'mouse') return mouseMove(mouse.k, dx, dy);
-  if (mode === 'orbit') { if (V.uvMode) pan(dx, dy); else { orbit(dx, dy); const k = 0.6; cam.vy = lerp(cam.vy, dx, k); cam.vp = lerp(cam.vp, dy, k); cam.vt = performance.now(); } }
+  if (mode === 'orbit') { if (V.uvMode) pan(dx, dy); else orbit(dx, dy); }
   else if (mode === 'nav' && ptr.size >= 2) { const c = cen(), s = spread(), mx = c[0] - g.c[0], my = c[1] - g.c[1]; if (g.n === ptr.size && tap.move > 5) { if (V.uvMode || (ptr.size === 2) !== T.twoOrbit) pan(mx, my); else orbit(mx, my); if (g.s > 8 && ptr.size === 2) zoom(s / g.s, c[0], c[1]); } resetG(); }
   else if (mode === 'pick') loupe(x, y); else if (mode === 'region') { if (T.select.mode === 'lasso') input.region.push([x, y]); else input.region = [input.region[0], [x, input.region[0][1]], [x, y], [input.region[0][0], y]]; ui.dirty = true; }
   else if (mode === 'select') { const h = View.pick(x, y); if (h) selAt(h); } else if (mode === 'fill' && T.fill.mode === 'poly' && tap.move > 8) { if (tap.hit) { fillAt(tap.hit, true); tap.hit = null; } const h = View.pick(x, y); if (h) fillAt(h, true); }
@@ -322,7 +322,7 @@ function up(e) {
   else if (m === 'nav') { if (quick) { H.run(tap.n >= 3 ? 1 : -1); ui.haptic(); } } else if (m === 'stroke') { if (stroke) { if (e.type === 'pointercancel') strokeCancel(); else stroke.ended = true; } }
   else if (m === 'pick') { if (input.loupe) { T.color = input.loupe.c.slice(0, 3); input.loupe = null; ui.haptic(); ui.picked?.(); } } else if (m === 'region') { const r = input.region; input.region = null; if (r && r.length > 2) { sel = { snap: D.geoSnap() }; selRegion(r); commitSel(); } else if (quick) selOps.none(); }
   else if (m === 'select') commitSel(); else if (m === 'fill') { if (tap.hit) fillAt(tap.hit); } else if (m === 'grad') { const q = grad; grad = null; if (q) gradApply(q.a, q.b); } else if (m === 'path') { D.commit(); P.drag = null; }
-  if (m === 'orbit' && performance.now() - (cam.vt || 0) > 60) cam.vy = cam.vp = 0; ui.dirty = true; changed();
+  ui.dirty = true; changed();
 }
 export function initInput(c) {
   c.addEventListener('pointerdown', down); c.addEventListener('pointermove', move); for (const n of ['pointerup', 'pointercancel']) c.addEventListener(n, up); c.addEventListener('touchstart', e => e.preventDefault(), { passive: false }); /* no touch slop: the first pixels of a stroke count */ c.addEventListener('contextmenu', e => e.preventDefault());
@@ -332,7 +332,6 @@ export function initInput(c) {
 export function tick() {
   frames++;
   strokeTick(); if (P.sync && !S.stroke) { P.sync = false; syncPath(); }
-  if (!ptr.size && (Math.abs(cam.vy) > 0.05 || Math.abs(cam.vp) > 0.05)) { orbit(cam.vy, cam.vp); cam.vy *= 0.9; cam.vp *= 0.9; }
 }
 let last = 'erase'; export const lastTool = () => last;
 export function setTool(t) { if (t !== T.tool && t !== 'pick' && T.tool !== 'pick') last = T.tool; if (T.tool === 'path' && t !== 'path') { P.pt = -1; } T.tool = t; if (t === 'path') P.i = pathLayer() ? pathLayer().paths.length - 1 : -1; savePrefs(); ui.toolChanged(); ui.dirty = true; changed(); }
