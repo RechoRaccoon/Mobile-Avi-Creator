@@ -230,13 +230,16 @@ export function makeOffsets(ctx) {
 const GL_NULL_OFF = () => E.zeroOff ||= (() => { const t = texture(1, 1, gl.RG8I); target(t); gl.clearBufferiv(gl.COLOR, 0, [0, 0, 0, 0]); return t; })();
 export function newStack(ctx) { const L = levelsFor(ctx.w, ctx.h); return { w: ctx.w, h: ctx.h, comp: texture(ctx.w, ctx.h, gl.RGBA8, { levels: L, linear: true, wrap: gl.REPEAT, aniso: true }), glow: null, off: makeOffsets(ctx) }; }
 export function freeStack(s) { free(s.comp); free(s.glow); free(s.off); }
+/** Each level is drawn into a scratch texture and copied over: Android drivers refuse to draw into a texture that is being read, even another level of it. */
+let mipTex = null;
 function mips(t, tiles) {
-  P.mip.use(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t);
+  if (t.levels < 2) return; const c = tw(t.w), W = Math.max(1, t.w >> 1), H = Math.max(1, t.h >> 1); let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1; if (!tiles.size) return;
+  for (const q of tiles) { const x = q % c, y = q / c | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } const box = new Set(); for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) box.add(y * c + x);
+  if (!mipTex || mipTex.w !== W || mipTex.h !== H) { free(mipTex); mipTex = texture(W, H); }
   for (let l = 1; l < t.levels; l++) {
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, l - 1); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, l - 1);
-    target(t, l); P.mip.i('uL', 0); quads(P.mip, tiles, t.w, t.h, l);
+    const w = Math.max(1, t.w >> l), h = Math.max(1, t.h >> l), sx = w / t.w, sy = h / t.h, a = Math.floor(x0 * TILE * sx), b = Math.floor(y0 * TILE * sy), e = Math.min(w, Math.ceil((x1 + 1) * TILE * sx)), f = Math.min(h, Math.ceil((y1 + 1) * TILE * sy));
+    target(mipTex); gl.viewport(0, 0, w, h); P.mip.use().tex('uSrc', t).i('uL', l - 1); quads(P.mip, box, t.w, t.h, l); gl.copyTexSubImage2D(gl.TEXTURE_2D, l, a, b, a, b, e - a, f - b);
   }
-  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 0); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, t.levels - 1);
 }
 function strokeUniforms(c, st) {
   c.i('uSM', st ? st.sm : 0).i('uST', st && st.mask ? 1 : 0).tex('uStroke', st ? strokeTex : whiteTex);

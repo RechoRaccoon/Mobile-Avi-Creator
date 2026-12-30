@@ -2,11 +2,18 @@
 const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '../../web'), OUT = process.env.OUT || path.join(require('os').tmpdir(), 'avi-shots'); fs.mkdirSync(OUT, { recursive: true });
 const TYPE = { html: 'text/html', js: 'text/javascript', css: 'text/css' };
+// Android's driver rejects a draw that samples any level of the texture it draws into; desktop Chrome lets different levels pass.
+const STRICT = () => {
+  const G = WebGL2RenderingContext.prototype, wrap = (n, f) => { const o = G[n]; G[n] = function (...a) { f.call(this, a); return o.apply(this, a); }; }; let unit = 0, fb = null, prog = null; const bound = [], att = new Map(), units = new Map();
+  wrap('activeTexture', ([u]) => { unit = u - 33984; }); wrap('bindTexture', ([t, x]) => { if (t === 3553) bound[unit] = x; }); wrap('bindFramebuffer', ([t, f]) => { if (t !== 36008) fb = f; }); wrap('framebufferTexture2D', ([, a, , x]) => { if (!att.has(fb)) att.set(fb, {}); att.get(fb)[a] = x; }); wrap('useProgram', ([p]) => { prog = p; }); wrap('deleteTexture', ([t]) => { bound.forEach((b, i) => { if (b === t) bound[i] = null; }); });
+  const samplers = (g, p) => { if (!units.has(p)) { const l = []; for (let i = 0; i < g.getProgramParameter(p, 35718); i++) { const a = g.getActiveUniform(p, i); if ([35678, 36298].includes(a.type)) l.push(g.getUniform(p, g.getUniformLocation(p, a.name))); } units.set(p, l); } return units.get(p); };
+  for (const n of ['drawArrays', 'drawElements', 'drawArraysInstanced']) wrap(n, function () { if (!fb) return; const a = Object.values(att.get(fb) || {}); for (const u of samplers(this, prog)) if (bound[u] && a.includes(bound[u])) console.error('draws into a texture it reads ' + new Error().stack.split('\n').slice(2, 5).join('|')); });
+};
 exports.start = async name => {
   const srv = http.createServer((q, r) => { const f = path.join(ROOT, q.url === '/' ? 'index.html' : q.url.split('?')[0]); fs.readFile(f, (e, d) => { r.writeHead(e ? 404 : 200, { 'content-type': TYPE[f.split('.').pop()] || 'application/octet-stream' }); r.end(d); }); }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
-  const b = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }), cx = await b.newContext({ viewport: { width: 400, height: 860 }, hasTouch: true, deviceScaleFactor: 1, acceptDownloads: true }), p = await cx.newPage(), errs = [];
+  const b = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: [...(process.env.CHROME_ARGS || '').split(' ').filter(Boolean), '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }), cx = await b.newContext({ viewport: { width: 400, height: 860 }, hasTouch: true, deviceScaleFactor: 1, acceptDownloads: true }), p = await cx.newPage(), errs = [];
   p.on('console', m => { if (['error', 'warning'].includes(m.type()) && !/ReadPixels|favicon|404|queueSerial/.test(m.text())) errs.push(m.text().slice(0, 400)); }); p.on('pageerror', e => errs.push('PAGE ' + (e.stack || e).slice(0, 500)));
-  await p.goto(`http://127.0.0.1:${srv.address().port}/`); await p.waitForFunction(() => window.app && document.querySelector('#home.show'));
+  await p.addInitScript(STRICT); await p.goto(`http://127.0.0.1:${srv.address().port}/`); await p.waitForFunction(() => window.app && document.querySelector('#home.show'));
   const cdp = await cx.newCDPSession(p), T = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((q, i) => ({ x: q[0], y: q[1], id: i })) }); let fails = 0;
   const t = {
     p, errs, idle: () => p.waitForFunction(() => app.S.p && !app.S.busy && !app.K.input.stroke && !app.S.stroke && !app.D.H.group, null, { timeout: 40000 }), sleep: ms => p.waitForTimeout(ms),

@@ -112,7 +112,7 @@ jobs:
         run: python3 tools/test/zip_check.py
 
   publish:
-    needs: [android, unity]
+    needs: [emulator, unity]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
