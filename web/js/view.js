@@ -70,10 +70,13 @@ export function updateCam() {
   const up = Math.cos(cam.pitch) >= 0 ? [0, 1, 0] : [0, -1, 0], view = lookAt(V.eye, cam.target, up), a = V.w / V.h, f = cam.fov * Math.PI / 180; V.fovy = a < 1 ? f : 2 * Math.atan(Math.tan(f / 2)); V.vp = mmul(perspective(V.fovy, a, V.near, V.far), view); V.inv = minv(V.vp);
   V.right = [view[0], view[4], view[8]]; V.up = [view[1], view[5], view[9]];
 }
+const reach = (h, w, a) => { const t = Math.tan(cam.fov * Math.PI / 360); return Math.max(h / t, w / (t * a)) * 1.15 + Math.min(w, h); };
+/** How far back the whole model fits a view of this shape. */
+export const fit = a => { const m = S.model, d = m.hi.map((x, i) => x - m.lo[i]); return reach(d[1] / 2, Math.hypot(d[0], d[2]) / 2 * 0.8, a); };
 export function frame(pts) { // fit the visible model, or a box of points
   const m = S.model; let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; const eat = v => { for (let a = 0; a < 3; a++) { const x = m.pos[v * 3 + a]; lo[a] = Math.min(lo[a], x); hi[a] = Math.max(hi[a], x); } };
   for (let t = 0; t < m.nt; t++) if (!m.hidden[t] && (!pts || m.sel[t])) for (let k = 0; k < 3; k++) eat(m.idx[t * 3 + k]); if (lo[0] > hi[0]) return;
-  cam.pivot = null; cam.target = lo.map((l, i) => (l + hi[i]) / 2); const h = (hi[1] - lo[1]) / 2, w = Math.hypot(hi[0] - lo[0], hi[2] - lo[2]) / 2 * 0.8, t = Math.tan(cam.fov * Math.PI / 360); cam.dist = Math.max(h / t, w / (t * V.w / V.h)) * 1.15 + Math.min(w, h); cam.uv = { x: 0.5, y: 0.5, z: 1 }; redraw();
+  cam.pivot = null; cam.target = lo.map((l, i) => (l + hi[i]) / 2); const h = (hi[1] - lo[1]) / 2, w = Math.hypot(hi[0] - lo[0], hi[2] - lo[2]) / 2 * 0.8; cam.dist = reach(h, w, V.w / V.h); cam.uv = { x: 0.5, y: 0.5, z: 1 }; redraw();
 }
 export function ray(x, y) { const nx = x / V.w * 2 - 1, ny = 1 - y / V.h * 2, f = xf(V.inv, [nx, ny, 1]), p = [f[0] / f[3], f[1] / f[3], f[2] / f[3]]; return [V.eye, norm(sub(p, V.eye))]; }
 export const cullList = () => S.p.materials.map(m => m.cull ?? 0);

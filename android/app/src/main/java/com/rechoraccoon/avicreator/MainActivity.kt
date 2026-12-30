@@ -112,8 +112,8 @@ class MainActivity : Activity() {
     private fun onInsets(insets: WindowInsets) {
         val d = resources.displayMetrics.density
         val cut = insets.displayCutout
-        insetCss = "document.documentElement.style.setProperty('--st','${(cut?.safeInsetTop ?: 0) / d}px');" +
-            "document.documentElement.style.setProperty('--sb','${(cut?.safeInsetBottom ?: 0) / d}px')"
+        insetCss = listOf("st" to cut?.safeInsetTop, "sb" to cut?.safeInsetBottom, "sl" to cut?.safeInsetLeft, "sr" to cut?.safeInsetRight)
+            .joinToString("") { (k, v) -> "document.documentElement.style.setProperty('--$k','${(v ?: 0) / d}px');" }
         if (Build.VERSION.SDK_INT >= 30) frame.setPadding(0, 0, 0, insets.getInsets(WindowInsets.Type.ime()).bottom)
         if (ready) web.evaluateJavascript(insetCss, null)
     }

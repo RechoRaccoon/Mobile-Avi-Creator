@@ -12,16 +12,17 @@ const STRICT = () => {
 };
 exports.start = async name => {
   const srv = http.createServer((q, r) => { const f = path.join(ROOT, q.url === '/' ? 'index.html' : q.url.split('?')[0]); fs.readFile(f, (e, d) => { r.writeHead(e ? 404 : 200, { 'content-type': TYPE[f.split('.').pop()] || 'application/octet-stream' }); r.end(d); }); }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
-  const b = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: [...(process.env.CHROME_ARGS || '').split(' ').filter(Boolean), '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }), cx = await b.newContext({ viewport: { width: 400, height: 860 }, hasTouch: true, deviceScaleFactor: 1, acceptDownloads: true }), p = await cx.newPage(), errs = [];
+  const b = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: [...(process.env.CHROME_ARGS || '').split(' ').filter(Boolean), '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }), cx = await b.newContext({ viewport: { width: 400, height: 948 }, hasTouch: true, deviceScaleFactor: 1, acceptDownloads: true }), p = await cx.newPage(), errs = [];
   p.on('console', m => { if (['error', 'warning'].includes(m.type()) && !/ReadPixels|favicon|404|queueSerial/.test(m.text())) errs.push(m.text().slice(0, 400)); }); p.on('pageerror', e => errs.push('PAGE ' + (e.stack || e).slice(0, 500)));
   await p.addInitScript(STRICT); await p.goto(`http://127.0.0.1:${srv.address().port}/`); await p.waitForFunction(() => window.app && document.querySelector('#home.show'));
-  const cdp = await cx.newCDPSession(p), T = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((q, i) => ({ x: q[0], y: q[1], id: i })) }); let fails = 0;
+  const cdp = await cx.newCDPSession(p), send = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((q, i) => ({ x: q[0], y: q[1], id: i })) }); let fails = 0, off = [0, 0];
+  const T = async (type, pts) => { if (type === 'touchStart') await where(); return send(type, pts.map(q => [q[0] + off[0], q[1] + off[1]])); }, where = async () => { off = await p.evaluate(() => { const r = app.V.canvas.getBoundingClientRect(); return [r.x, r.y]; }); return off; }; // tests give points on the stage
   const t = {
     p, errs, idle: () => p.evaluate(() => app.D.H.lock).then(() => p.waitForFunction(() => app.S.p && !app.S.busy && !app.K.input.stroke && !app.S.stroke && !app.D.H.group, null, { timeout: 40000 })), sleep: ms => p.waitForTimeout(ms),
-    demo: async () => { await p.getByText('Demo', { exact: true }).click(); await t.idle(); await t.sleep(150); },
+    demo: async () => { await p.getByText('Demo', { exact: true }).click(); await t.idle(); await t.sleep(150); await where(); }, where, page: send,
     drag: async (pts, ms = 12) => { await T('touchStart', [pts[0]]); for (const q of pts.slice(1)) { await T('touchMove', [q]); await t.sleep(ms); } await T('touchEnd', []); await t.sleep(80); await t.idle(); },
     multi: async frames => { await T('touchStart', frames[0].slice(0, 1)); for (let i = 2; i <= frames[0].length; i++) await T('touchStart', frames[0].slice(0, i)); for (const f of frames.slice(1)) { await T('touchMove', f); await t.sleep(16); } await T('touchEnd', []); await t.sleep(250); },
-    tap: async (x, y) => t.drag([[x, y]]), T, key: async k => { await p.locator(`#dock [data-k=${k}]`).click(); await t.sleep(130); }, btn: async l => { await p.getByRole('button', { name: l, exact: true }).first().click(); await t.sleep(120); }, tool: async k => { await p.evaluate(k => app.K.setTool(k), k); await t.sleep(60); },
+    tap: async (x, y) => t.drag([[x, y]]), T, key: async k => { await p.locator(`[data-k=${k}]`).click(); await t.sleep(130); }, btn: async l => { await p.getByRole('button', { name: l, exact: true }).first().click(); await t.sleep(120); }, tool: async k => { await p.evaluate(k => app.K.setTool(k), k); await t.sleep(60); },
     ev: (f, a) => p.evaluate(f, a), shot: n => p.screenshot({ path: `${OUT}/${name}-${n}.png` }),
     /** colour of the flattened texture under a screen point */
     at: (x, y) => p.evaluate(([x, y]) => { const c = app.K.pickColor(x, y); return c && c.map(v => Math.round(v * 255)); }, [x, y]),

@@ -261,7 +261,7 @@ function mouseMove(k, dx, dy) {
   else if (k === 'size') { ui.sizeBy(Math.exp(dx * 0.01)); if ('hardness' in o) o.hardness = clamp(o.hardness - dy * 0.005); ui.hud(`${ui.sizeText()}  ${Math.round((o.hardness ?? 1) * 100)}%`); }
   else if (k === 'flow') { if ('flow' in o) o.flow = clamp(o.flow + dx * 0.005, 0.01, 1); if ('angle' in o) o.angle = ((o.angle - dy + 540) % 360) - 180; ui.hud(`${Math.round((o.flow ?? 1) * 100)}%  ${Math.round(o.angle || 0)}°`); }
   else if (k === 'light') { LOOK.light = ((LOOK.light + dx * 0.5 + 540) % 360) - 180; LOOK.lightY = clamp(LOOK.lightY - dy * 0.4, -80, 89); redraw(); }
-  else if (k[0] === 's') { const r = ui.stencil(); if (r) { if (k === 'sturn') r.rot += dx * 0.01; else if (k === 'smove') { r.x += dx; r.y += dy; } else r.w = clamp(r.w * Math.exp((dx - dy) * 0.006), 40, 4000); ui.stencilMoved(); } } ui.dirty = true;
+  else if (k[0] === 's') { mouse.used = true; const r = ui.stencil(); if (r) { if (k === 'sturn') r.rot += dx * 0.01; else if (k === 'smove') { r.x += dx; r.y += dy; } else r.w = clamp(r.w * Math.exp((dx - dy) * 0.006), 40, 4000); ui.stencilMoved(); } } ui.dirty = true;
 }
 /** Screen points of a Shift line from the last stroke to x, y. */
 function lineTo(x, y, snap) {
@@ -334,7 +334,8 @@ export function tick() {
   strokeTick(); if (P.sync && !S.stroke) { P.sync = false; syncPath(); }
   if (!ptr.size && (Math.abs(cam.vy) > 0.05 || Math.abs(cam.vp) > 0.05)) { orbit(cam.vy, cam.vp); cam.vy *= 0.9; cam.vp *= 0.9; }
 }
-export function setTool(t) { if (T.tool === 'path' && t !== 'path') { P.pt = -1; } T.tool = t; if (t === 'path') P.i = pathLayer() ? pathLayer().paths.length - 1 : -1; savePrefs(); ui.toolChanged(); ui.dirty = true; changed(); }
+let last = 'erase'; export const lastTool = () => last;
+export function setTool(t) { if (t !== T.tool && t !== 'pick' && T.tool !== 'pick') last = T.tool; if (T.tool === 'path' && t !== 'path') { P.pt = -1; } T.tool = t; if (t === 'path') P.i = pathLayer() ? pathLayer().paths.length - 1 : -1; savePrefs(); ui.toolChanged(); ui.dirty = true; changed(); }
 
 /* ---------- 2D overlay: cursor, handles, loupe ---------- */
 export function drawOverlay(c) {
