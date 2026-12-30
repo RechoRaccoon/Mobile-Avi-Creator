@@ -231,7 +231,7 @@ export async function resizeTexture(tx, w, h) {
   await ensure(tx); say.done(); changed();
 }
 export async function addImage(blob) { const id = uid(); await DB.put(key('ref', id), blob); return id; }
-export const pristine = t => { const l = t.layers[0]; return t.layers.length === 1 && l.type === 'base' && l.visible && l.opacity === 1 && !l.mask && !(l.adj || []).some(x => x) && !(l.adj2 || []).some(x => x) && t.w === t.ow && t.h === t.oh; };
+export const pristine = t => { const l = t.layers[0]; return !t.saved && t.layers.length === 1 && l.type === 'base' && l.visible && l.opacity === 1 && !l.mask && !(l.adj || []).some(x => x) && !(l.adj2 || []).some(x => x) && t.w === t.ow && t.h === t.oh; };
 
 /* ---------- saving ---------- */
 let timer = 0, saving = null, again = false; export const touch = () => { S.unsaved = true; clearTimeout(timer); timer = setTimeout(() => save(), 1200); };
@@ -260,14 +260,14 @@ export async function copyProject(id) {
 }
 /** mesh and images are written once, at import. */
 export async function createProject(p, mesh, images) {
-  p.id = uid(); p.updated = Date.now(); p.cur = {}; p.refs ||= []; p.colors ||= [];
+  p.id ||= uid(); p.updated = Date.now(); p.cur = {}; p.refs ||= []; p.colors ||= [];
   await DB.put(p.id + '/mesh', mesh); for (const [tid, blob] of images) await DB.put(`${p.id}/img/${tid}`, blob); await DB.putProject(p); return p.id;
 }
 export async function openProject(id) {
   await closeProject(); say.busy('Open'); try {
     const p = await DB.project(id), mesh = await DB.get(id + '/mesh'); await new Promise(r => setTimeout(r, 20));
     S.model = new Model(mesh); const geo = await DB.get(id + '/geo'); if (geo && geo.sel.length === S.model.nt) { S.model.sel = geo.sel; S.model.hidden = geo.hidden; S.model.recount(); }
-    else for (let t = 0; t < S.model.nt; t++) if (mesh.objects[S.model.triObj[t]]?.hidden) S.model.hidden[t] = 1;
+    else for (let t = 0; t < S.model.nt; t++) if (mesh.objects[S.model.triObj[t]]?.hidden || mesh.hideMat?.includes(S.model.triMat[t])) S.model.hidden[t] = 1;
     S.p = p; S.mat = Math.min(p.mat || 0, p.materials.length - 1); S.role = p.role || 'color'; S.geoChanged = true; S.onMask = false;
     const live = new Set(); for (const t of p.textures) for (const l of t.layers) { live.add(l.px); if (l.mask) live.add(l.mask.px); }
     for (const px of new Set((await DB.keys(id + '/px/')).map(k => k.split('/')[2]))) if (!live.has(px)) await DB.delPrefix(`${id}/px/${px}/`);

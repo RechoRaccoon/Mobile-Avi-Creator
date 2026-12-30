@@ -3,7 +3,7 @@ import { S, ROLES, propOf, tex, ensure, pristine, shown, say } from './doc.js';
 import * as D from './doc.js';
 import * as G from './engine.js';
 import { free } from './gl.js';
-import { DB, inflate } from './db.js';
+import { DB, inflate, deflate } from './db.js';
 import { openZip, ZipWriter, encodePNG } from './zip.js';
 import { uid, norm, cross, mmul, xf, minv } from './math.js';
 
@@ -28,17 +28,46 @@ async function makeTexture(name, role, blob, images, extra = {}) {
   const b = await createImageBitmap(blob), ow = b.width, oh = b.height; b.close();
   const t = { id: uid(), name, role, ow, oh, w: clampSize(ow), h: clampSize(oh), bg: [...(ROLES[role] || ROLES.data).bg], layers: [{ id: uid(), type: 'base', name: 'Original', visible: true, opacity: 1, blend: 0, px: uid() }], ...extra }; images.set(t.id, blob); return t;
 }
+/* ---------- layers painted in Avi Creator Essentials ---------- */
+const ACE_BLEND = [0, 1, 2, 3, 10, 11, 6, 7, 8, 9, 4, 5, 12, 19, 20, 21, 22, 23]; // its blend modes, in its order
+/** The colour matching table, from the two areas' histograms: brightness and the two colour channels, 256 steps each. */
+export function matchLut(src, ref) {
+  const cdf = (h, o) => { const s = [], c = []; for (let i = 0; i < 256; i++) { let a = 0, n = 0; for (let d = -2; d <= 2; d++) { const j = i + d; if (j < 0 || j > 255) continue; a += h[o + j] * (3 - Math.abs(d)); n += 3 - Math.abs(d); } s.push(a / n); } const sum = s.reduce((a, b) => a + b, 0); let acc = 0; for (let i = 0; i < 256; i++) { acc += s[i]; c.push(sum > 0 ? acc / sum : (i + 1) / 256); } return c; };
+  const out = []; for (let ch = 0; ch < 3; ch++) { const a = cdf(src, ch * 256), b = cdf(ref, ch * 256); let last = 0; for (let i = 0; i < 256; i++) { const p = (i ? a[i - 1] + a[i] : a[0]) / 2; let v = 1; for (let k = 0; k < 256; k++) if (b[k] >= p) { const lo = k ? b[k - 1] : 0, t = b[k] - lo > 1e-7 ? (p - lo) / (b[k] - lo) : 0.5; v = Math.min(1, Math.max(0, (k - 0.5 + t) / 255)); break; } last = Math.max(last, v); out.push(+last.toFixed(4)); } } return out;
+}
+async function storePixels(pid, blob, w, h, ch, flip) {
+  let b = await createImageBitmap(blob, { imageOrientation: 'flipY', premultiplyAlpha: ch === 1 ? 'none' : 'premultiply', colorSpaceConversion: 'none', resizeWidth: w, resizeHeight: h, resizeQuality: 'high' });
+  if (flip) { const c = new OffscreenCanvas(w, h), g = c.getContext('2d'); g.scale(-1, 1); g.drawImage(b, -w, 0); b.close(); b = await createImageBitmap(c, { premultiplyAlpha: 'premultiply' }); }
+  const px = new G.Px(uid(), w, h, ch); try { px.fromImage(b); const list = [...px.dirty]; for (let i = 0; i < list.length; i += 32) { const t = await px.read(list.slice(i, i + 32)); await DB.putMany(await Promise.all(t.map(async ({ i, d }) => [`${pid}/px/${px.id}/${i}`, d.some(x => x) ? await deflate(d) : null]))); } return px.id; } finally { b.close(); px.free(); }
+}
+async function mirrored(blob) { const b = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }), c = new OffscreenCanvas(b.width, b.height), g = c.getContext('2d'); g.scale(-1, 1); g.drawImage(b, -b.width, 0); b.close(); return c.convertToBlob({ type: 'image/png' }); }
+async function savedLayers(z, root, pid, t, list, images) {
+  const out = [], v4 = a => [0, 1, 2, 3].map(i => +(a?.[i] ?? 0)), png = async f => { const b = f && await z.read(root + f); return b ? new Blob([b], { type: 'image/png' }) : null; };
+  for (const a of list) {
+    const l = { id: uid(), name: a.name || 'Layer', visible: a.visible !== false, opacity: Math.min(1, Math.max(0, a.opacity ?? 1)), blend: ACE_BLEND[a.blend] || 0 };
+    if (a.kind === 'base') { Object.assign(l, { type: 'base', px: uid() }); if (a.flip) images.set(t.id, await mirrored(images.get(t.id))); }
+    else if (a.kind === 'fill') Object.assign(l, { type: 'fill', fill: { kind: 'solid', color: a.color.slice(0, 3) }, opacity: l.opacity * (a.color[3] ?? 1) });
+    else if (a.kind === 'adjust') {
+      l.type = 'adjust'; l.adj = [0, 0, 0, 0]; l.below = !!a.clip; const q = a.adjust || {};
+      if (a.mode === 0) l.ace = { kind: 'recolor', v: [v4(a.color), v4(q.srcMean)] }; else if (a.mode === 1) l.ace = { kind: 'hsl', v: [[a.hsl[0] / 360, a.hsl[1], a.hsl[2], 0]] };
+      else if (q.refValid && q.srcHist?.length === 768 && q.refHist?.length === 768) l.ace = { kind: 'lut', id: uid(), v: [], lut: matchLut(q.srcHist, q.refHist) }; else if (q.refValid) l.ace = { kind: 'match', v: [v4(q.srcMean), v4(q.srcStd), v4(q.refMean), v4(q.refStd)] };
+    } else { const b = await png(a.file); if (!b) continue; Object.assign(l, { type: 'paint', px: await storePixels(pid, b, t.w, t.h, 4, a.flip) }); }
+    const k = await png(a.mask); if (k) l.mask = { px: await storePixels(pid, k, t.w, t.h, 1, a.flip), on: a.maskOn !== false }; out.push(l);
+  } return out;
+}
 async function fromPackage(z, m, root) {
   const buf = await z.bytes(root + m.mesh.file), nv = m.mesh.vertexCount, ni = m.mesh.indexCount; if (!buf) throw new Error('Mesh missing');
   const pos = new Float32Array(buf.slice(0, nv * 12)), nrm = new Float32Array(buf.slice(nv * 12, nv * 24)), uv = new Float32Array(buf.slice(nv * 24, nv * 32)), idx = new Uint32Array(buf.slice(nv * 32, nv * 32 + ni * 4));
   const triMat = new Uint16Array(ni / 3), triObj = new Uint16Array(ni / 3); for (const s of m.submeshes) { triMat.fill(s.material, s.start / 3, (s.start + s.count) / 3); triObj.fill(s.object, s.start / 3, (s.start + s.count) / 3); }
-  const images = new Map(), textures = [], map = new Map(); let n = 0;
+  const images = new Map(), textures = [], map = new Map(), pid = uid(); let n = 0, kept = 0;
   for (const [i, t] of m.textures.entries()) {
     say.busy('Import ' + Math.round(n++ / m.textures.length * 100) + '%'); const blob = await z.read(root + t.file); if (!blob) continue;
-    try { const o = await makeTexture(t.name, t.role || 'data', new Blob([blob], { type: 'image/' + t.file.split('.').pop() }), images, { guid: t.guid, path: t.path, srgb: t.srgb }); textures.push(o); map.set(i, o.id); } catch (e) { console.warn('texture', t.name, e); }
+    try { const o = await makeTexture(t.name, t.role || 'data', new Blob([blob], { type: 'image/' + t.file.split('.').pop() }), images, { guid: t.guid, path: t.path, srgb: t.srgb });
+      if (t.layers?.length) { if (t.width) { o.w = clampSize(t.width); o.h = clampSize(t.height); } const l = await savedLayers(z, root, pid, o, t.layers, images); if (l.length) { o.layers = l; o.saved = o.alphaPaint = true; o.clear = l[0].type !== 'base'; kept += l.length; } } textures.push(o); map.set(i, o.id); } catch (e) { console.warn('texture', t.name, e); }
   }
   const materials = m.materials.map(a => ({ id: uid(), name: a.name, cull: a.cull ?? 2, mode: a.mode || 0, cutoff: a.cutoff ?? 0.5, color: a.color, emissionColor: a.emissionColor, guid: a.guid, path: a.path, fileId: a.fileId, shader: a.shader, slots: a.slots, props: a.textures.filter(p => map.has(p.tex)).map(p => ({ prop: p.prop, role: p.role || 'data', tex: map.get(p.tex), st: p.st || [1, 1, 0, 0] })) }));
-  return finish({ name: m.name, avatar: m.avatar, materials, textures }, { pos, nrm, uv, idx, triMat, triObj, objects: m.objects.map(o => ({ name: o.name, path: o.path, hidden: o.active === false })) }, images);
+  if (kept) setTimeout(() => say.toast(kept + ' layers from Avi Creator Essentials'), 600);
+  return finish({ id: pid, name: m.name, avatar: m.avatar, materials, textures }, { pos, nrm, uv, idx, triMat, triObj, objects: m.objects.map(o => ({ name: o.name, path: o.path, hidden: o.active === false })), hideMat: m.materials.flatMap((a, i) => a.hidden ? [i] : []) }, images);
 }
 async function finish(p, mesh, images) { if (!mesh.idx.length) throw new Error('No triangles found'); if (!p.materials.length) p.materials.push({ id: uid(), name: 'Material', cull: 0, mode: 0, props: [] }); return D.createProject(p, mesh, images); }
 

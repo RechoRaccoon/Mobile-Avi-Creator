@@ -8,18 +8,21 @@ namespace AviCreator
 {
     public class AviCreatorWindow : EditorWindow
     {
-        const string k_Folder = "AviCreator.Folder", k_Copy = "AviCreator.CopyMaterials";
+        const string k_Folder = "AviCreator.Folder", k_Copy = "AviCreator.CopyMaterials", k_Layers = "AviCreator.EssentialsLayers";
 
         [SerializeField] GameObject m_Avatar;
+        GameObject m_SaveOf;
+        EssentialsSave m_Save; // the avatar's Avi Creator Essentials project, if it has one
 
         [MenuItem("Tools/Avi Creator")]
         static void Open()
         {
             var w = GetWindow<AviCreatorWindow>("Avi Creator");
-            w.minSize = new Vector2(220, 104);
+            w.minSize = new Vector2(220, 124);
         }
 
         void OnEnable() => Follow();
+        void OnFocus() => m_SaveOf = null; // look again: it may have been saved meanwhile
         void OnSelectionChange() { Follow(); Repaint(); }
 
         void Follow()
@@ -45,6 +48,9 @@ namespace AviCreator
                 if (GUILayout.Button("Import", GUILayout.Height(32))) EditorApplication.delayCall += () => Import(null);
             }
             EditorPrefs.SetBool(k_Copy, EditorGUILayout.ToggleLeft(new GUIContent("Copy materials", "Import onto copies, so other avatars keep the originals"), EditorPrefs.GetBool(k_Copy, false)));
+            if (m_Avatar != m_SaveOf) { m_SaveOf = m_Avatar; m_Save = EssentialsSave.Find(m_Avatar); }
+            if (m_Save != null)
+                EditorPrefs.SetBool(k_Layers, EditorGUILayout.ToggleLeft(new GUIContent("Avi Creator Essentials layers", "Export the layers of the project saved " + m_Save.When.ToString("g")), EditorPrefs.GetBool(k_Layers, true)));
             Drop();
         }
 
@@ -71,9 +77,11 @@ namespace AviCreator
             LastFolder = Path.GetDirectoryName(path);
             Run(() =>
             {
-                Exporter.Export(m_Avatar, path);
+                var save = EditorPrefs.GetBool(k_Layers, true) ? EssentialsSave.Find(m_Avatar) : null;
+                int layers = Exporter.Export(m_Avatar, path, save);
+                if (save != null && save.Skipped.Count > 0) EditorUtility.DisplayDialog("Avi Creator", "These layers could not be exported:\n" + string.Join("\n", save.Skipped), "OK");
                 EditorUtility.RevealInFinder(path);
-                ShowNotification(new GUIContent("Exported"));
+                ShowNotification(new GUIContent(layers > 0 ? $"Exported with {layers} layers" : "Exported"));
             });
         }
 

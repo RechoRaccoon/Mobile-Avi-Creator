@@ -1,6 +1,6 @@
 {
   "name": "com.rechoraccoon.mobile-avi-creator",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "displayName": "Avi Creator",
   "description": "Exports an avatar's model and textures for the Avi Creator phone app, and puts the painted textures back onto the avatar's materials.",
   "unity": "2022.3",

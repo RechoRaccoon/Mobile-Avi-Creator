@@ -4,7 +4,7 @@ import { blank, gl, HALF, program, texture, target, free, levelsFor } from './gl
 import { clamp, dot, sub, cross, norm } from './math.js';
 
 export const TILE = 128, STILE = 256, MAXD = 8;
-export const BLENDS = ['Normal', 'Multiply', 'Screen', 'Overlay', 'Add', 'Subtract', 'Darken', 'Lighten', 'Dodge', 'Burn', 'Soft light', 'Hard light', 'Difference', 'Exclusion', 'Divide', 'Hue', 'Saturation', 'Color', 'Value'];
+export const BLENDS = ['Normal', 'Multiply', 'Screen', 'Overlay', 'Add', 'Subtract', 'Darken', 'Lighten', 'Dodge', 'Burn', 'Soft light', 'Hard light', 'Difference', 'Exclusion', 'Divide', 'Hue', 'Saturation', 'Color', 'Value', 'Hue L', 'Saturation L', 'Color L', 'Luminosity', 'Normal detail'];
 const PAD = 10;
 
 const VS_TILE = `layout(location=0) in vec2 aT;uniform vec2 uDim;uniform float uTS;uniform vec2 uLvl;out vec2 vUV;
@@ -16,10 +16,15 @@ const HSV = `vec3 r2h(vec3 c){float v=max(c.r,max(c.g,c.b)),n=v-min(c.r,min(c.g,
 vec3 h2r(vec3 c){vec3 p=abs(fract(c.xxx+vec3(1.,2./3.,1./3.))*6.-3.);return c.z*mix(vec3(1),clamp(p-1.,0.,1.),c.y);}
 float lum(vec3 c){return dot(c,vec3(.299,.587,.114));}`;
 const FS_COMP = `in vec2 vUV;out vec4 o;
-uniform sampler2D uDst,uSrc,uMask,uGMask,uClip,uClipMask,uStroke,uStrokeCol;uniform isampler2D uOff;
-uniform int uKind,uBlend,uOut,uSM,uST,uSCT,uLock,uHasMask,uHasG,uHasClip,uHasClipMask,uGlow,uAlphaPaint;
-uniform float uOpacity,uSO,uMV,uClipA,uBlurR;uniform vec4 uSolid,uSC,uAdj,uAdj2;uniform ivec2 uDimI;${HSV}
-vec3 adj(vec3 c){if(uAdj!=vec4(0)){vec3 h=r2h(c);h.x=fract(h.x+uAdj.x);h.y=clamp(h.y*(1.+uAdj.y),0.,1.);c=h2r(h);c+=uAdj.z;c=(c-.5)*(uAdj.w>0.?1./(1.001-uAdj.w):1.+uAdj.w)+.5;}
+uniform sampler2D uDst,uSrc,uMask,uGMask,uClip,uClipMask,uStroke,uStrokeCol,uLut;uniform isampler2D uOff;
+uniform int uAK,uStraight,uKind,uBlend,uOut,uSM,uST,uSCT,uLock,uHasMask,uHasG,uHasClip,uHasClipMask,uGlow,uAlphaPaint;
+uniform float uOpacity,uSO,uMV,uClipA,uBlurR;uniform vec4 uSolid,uSC,uAdj,uAdj2,uA0,uA1,uA2,uA3;uniform ivec2 uDimI;${HSV}
+// Avi Creator Essentials' adjustments: recolour, hue/saturation/lightness, match by table, match by averages
+vec3 ace(vec3 c){if(uAK==1){vec3 t=r2h(uA0.rgb);return h2r(vec3(t.xy,clamp(r2h(c).z*t.z/max(r2h(uA1.rgb).z,.03),0.,1.)));}
+ if(uAK==2){vec3 h=r2h(c);c=h2r(vec3(fract(h.x+uA0.x+1.),clamp(h.y*(1.+uA0.y),0.,1.),h.z));return uA0.z>=0.?mix(c,vec3(1),uA0.z):c*(1.+uA0.z);}
+ if(uAK==3){float y=dot(c,vec3(.299,.587,.114));vec3 q=clamp(vec3(y,(c.b-y)*.564+.5,(c.r-y)*.713+.5),0.,1.)*(255./256.)+.5/256.;q=vec3(texture(uLut,vec2(q.x,.5)).r,texture(uLut,vec2(q.y,.5)).g,texture(uLut,vec2(q.z,.5)).b);float r=q.x+(q.z-.5)/.713,b=q.x+(q.y-.5)/.564;return vec3(r,(q.x-.299*r-.114*b)/.587,b);}
+ return (c-uA0.rgb)/max(uA1.rgb,vec3(.02))*uA3.rgb+uA2.rgb;}
+vec3 adj(vec3 c){if(uAK>0)c=clamp(ace(c),0.,1.);if(uAdj!=vec4(0)){vec3 h=r2h(c);h.x=fract(h.x+uAdj.x);h.y=clamp(h.y*(1.+uAdj.y),0.,1.);c=h2r(h);c+=uAdj.z;c=(c-.5)*(uAdj.w>0.?1./(1.001-uAdj.w):1.+uAdj.w)+.5;}
  if(uAdj2.x>.5)c=1.-c;if(uAdj2.y>0.)c=mix(c,floor(c*uAdj2.y+.5)/uAdj2.y,1.);if(uAdj2.z>.5)c=vec3(lum(c));return clamp(c,0.,1.);}
 vec4 stroke(ivec2 q){vec4 k=uSC;if(uSCT==1)k=texelFetch(uStrokeCol,q,0);return vec4(k.rgb,k.a*uSO*texelFetch(uStroke,q,0).r);}
 vec4 px(ivec2 q){vec4 s=uKind==2?vec4(uSolid.rgb,1.)*uSolid.a:texelFetch(uSrc,q,0);
@@ -30,7 +35,12 @@ vec4 px(ivec2 q){vec4 s=uKind==2?vec4(uSolid.rgb,1.)*uSolid.a:texelFetch(uSrc,q,
  return s;}
 float mk(ivec2 q){float m=texelFetch(uMask,q,0).r;if(uSM>0&&uST==1){vec4 k=stroke(q);m=mix(m,uMV,k.a);}return m;}
 float sl(float a,float b){return b<.5?a-(1.-2.*b)*a*(1.-a):a+(2.*b-1.)*((a<.25?((16.*a-12.)*a+4.)*a:sqrt(a))-a);}
+float lw(vec3 c){return dot(c,vec3(.3,.59,.11));}
+vec3 setL(vec3 c,float l){c+=l-lw(c);l=lw(c);float n=min(c.r,min(c.g,c.b)),x=max(c.r,max(c.g,c.b));if(n<0.)c=l+(c-l)*l/max(l-n,1e-5);if(x>1.)c=l+(c-l)*(1.-l)/max(x-l,1e-5);return c;}
+float sat(vec3 c){return max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b));}vec3 setS(vec3 c,float s){float r=sat(c);return r<=1e-5?vec3(0):(c-min(c.r,min(c.g,c.b)))*s/r;}
 vec3 blend(vec3 d,vec3 s){
+ if(uBlend==19)return setL(setS(s,sat(d)),lw(d));if(uBlend==20)return setL(setS(d,sat(s)),lw(d));if(uBlend==21)return setL(s,lw(d));if(uBlend==22)return setL(d,lw(s));
+ if(uBlend==23){vec3 t=d*2.+vec3(-1,-1,0),u=s*vec3(-2,-2,2)+vec3(1,1,-1);return normalize(t*dot(t,u)/max(t.z,1e-4)-u)*.5+.5;}
  if(uBlend==1)return d*s;if(uBlend==2)return 1.-(1.-d)*(1.-s);if(uBlend==3)return mix(2.*d*s,1.-2.*(1.-d)*(1.-s),step(.5,d));
  if(uBlend==4)return d+s;if(uBlend==5)return d-s;if(uBlend==6)return min(d,s);if(uBlend==7)return max(d,s);
  if(uBlend==8)return min(d/max(1.-s,1e-4),1.);if(uBlend==9)return 1.-min((1.-d)/max(s,1e-4),1.);
@@ -38,14 +48,14 @@ vec3 blend(vec3 d,vec3 s){
  if(uBlend==12)return abs(d-s);if(uBlend==13)return d+s-2.*d*s;if(uBlend==14)return min(d/max(s,1e-4),1.);
  vec3 a=r2h(d),b=r2h(s);if(uBlend==15)return h2r(vec3(b.y<1e-4?a.x:b.x,b.y<1e-4?0.:a.y,a.z));if(uBlend==16)return h2r(vec3(a.x,b.y,a.z));if(uBlend==17)return h2r(vec3(b.xy,a.z));if(uBlend==18)return h2r(vec3(a.xy,b.z));return s;}
 void main(){ivec2 p=ivec2(gl_FragCoord.xy);
- if(uOut==1){o=px(p);return;}if(uOut==2){o=vec4(mk(p));return;}if(uKind==9){o=uSolid;return;}
+ if(uOut==1){o=px(p);return;}if(uOut==2){o=vec4(mk(p));return;}if(uOut==5){vec4 s=texelFetch(uSrc,p,0);float k=uOpacity*(uHasMask==1?mk(p):1.);vec3 c=uStraight==1?s.rgb:s.a>0.?s.rgb/s.a:vec3(0);c=mix(c,adj(c),k);o=vec4(uStraight==1?c:c*s.a,s.a);return;}if(uKind==9){o=uSolid;return;}
  ivec2 q=clamp(p+texelFetch(uOff,p,0).xy,ivec2(0),uDimI-1);vec4 d=texelFetch(uDst,p,0);if(uOut==4&&d.a>0.)d.rgb/=d.a;
  float a=uOpacity;if(uHasMask==1)a*=mk(q);if(uHasG==1){float m=texelFetch(uGMask,q,0).r;if(uSM>0&&uST==2){vec4 k=stroke(q);m=mix(m,uMV,k.a);}a*=m;}
  if(uHasClip==1)a*=texelFetch(uClip,q,0).a;a*=uClipA;if(uHasClipMask==1)a*=texelFetch(uClipMask,q,0).r;
  vec3 c;float da=d.a;
  if(uKind==0){vec4 s=texelFetch(uSrc,p,0);c=adj(s.rgb);da=mix(d.a,s.a,a);}
  else if(uKind==3){c=adj(d.rgb);}
- else{vec4 s=px(q);c=adj(s.a>0.?s.rgb/s.a:vec3(0));a*=s.a;if(uAlphaPaint==1)da=da+(1.-da)*a;}
+ else{vec4 s=px(q);c=adj(s.a>0.?s.rgb/s.a:vec3(0));a*=s.a;if(uAlphaPaint==1){da=da+(1.-da)*a;if(uGlow==0&&uOut==0){vec3 e=mix(c,clamp(blend(d.rgb,c),0.,1.),d.a);o=vec4(da>1e-5?(a*e+d.a*(1.-a)*d.rgb)/da:d.rgb,da);return;}}}
  if(uOut==4){if(uKind==3){o=vec4(mix(d.rgb,c,a)*d.a,d.a);return;}vec3 b=clamp(blend(d.rgb,c),0.,1.);o=vec4(a*(1.-d.a)*c+a*d.a*b+(1.-a)*d.a*d.rgb,a+d.a*(1.-a));return;}
  if(uGlow==1)c=vec3(0);else if(uGlow==0)c=clamp(blend(d.rgb,c),0.,1.);
  o=vec4(mix(d.rgb,c,a),da);}`;
@@ -245,6 +255,22 @@ function strokeUniforms(c, st) {
   c.i('uSM', st ? st.sm : 0).i('uST', st && st.mask ? 1 : 0).tex('uStroke', st ? strokeTex : whiteTex);
   if (st) c.f('uSO', st.opacity).f4('uSC', [...st.color.slice(0, 3), 1]).i('uSCT', st.useCol ? 1 : 0).tex('uStrokeCol', st.useCol || st.sm === 3 ? strokeCol : whiteTex).i('uLock', st.lock ? 1 : 0).f('uMV', st.maskValue ?? 1).f('uBlurR', st.blurR || 1);
 }
+/** An adjustment set to change only the layer under it: that layer, or null when the adjustment works on everything below. */
+export function belowOf(list, i) {
+  if (list[i].type !== 'adjust' || !list[i].below) return null; const at = list[i].group || null;
+  for (let k = i - 1; k >= 0; k--) { const l = list[k]; if (l.type === 'group' || (l.group || null) !== at) return null; if (l.type !== 'adjust') return l; if (!l.below) return null; } return null;
+}
+const luts = new Map(), lutOf = a => { if (!luts.has(a.id)) { const d = new Float32Array(1024); for (let i = 0; i < 256; i++) { for (let k = 0; k < 3; k++) d[i * 4 + k] = a.lut[k * 256 + i]; d[i * 4 + 3] = 1; } const t = texture(256, 1, gl.RGBA16F, { linear: true }); gl.activeTexture(gl.TEXTURE15); gl.bindTexture(gl.TEXTURE_2D, t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 1, gl.RGBA, gl.FLOAT, d); luts.set(a.id, t); } return luts.get(a.id); };
+const ACE = { recolor: 1, hsl: 2, lut: 3, match: 4 }, Z4 = [0, 0, 0, 0];
+function adjust(c, l) { const a = l.ace; c.f4('uAdj', l.adj || Z4).f4('uAdj2', l.adj2 || Z4).i('uAK', a ? ACE[a.kind] : 0).tex('uLut', a?.lut ? lutOf(a) : whiteTex); if (a) a.v.forEach((v, i) => c.f4('uA' + i, v)); }
+/** The layer's own pixels with its private adjustments applied, before it is blended. */
+let adjTmp = null;
+function adjusted(c, l, own, src, st, tiles, w, h, T) {
+  if (!adjTmp || adjTmp[0].w !== w || adjTmp[0].h !== h) { adjTmp?.forEach(free); adjTmp = [texture(w, h), texture(w, h)]; } let [a, b] = adjTmp;
+  c.i('uOut', 1).i('uKind', src ? 1 : 2).tex('uSrc', src || whiteTex).tex('uMask', whiteTex); if (!src) c.f4('uSolid', [...l.fill.color, 1]); strokeUniforms(c, st?.layer === l.id && !st.mask ? st : null); target(a); quads(c, tiles, w, h);
+  for (const x of own) { const m = x.mask && x.mask.on && T(x.mask.px); adjust(c, x); c.i('uOut', 5).i('uStraight', l.type === 'base' ? 1 : 0).f('uOpacity', x.opacity).i('uHasMask', m ? 1 : 0).tex('uMask', m || whiteTex).tex('uSrc', a); strokeUniforms(c, st?.layer === x.id ? st : null); target(b); quads(c, tiles, w, h); [a, b] = [b, a]; }
+  return a;
+}
 /** Flattens a texture's layers into stack.comp for the given tiles, with the stroke in progress on top of its layer. */
 export function composite(tx, stack, tiles, st, only) {
   if (!tiles.size) return;
@@ -252,26 +278,27 @@ export function composite(tx, stack, tiles, st, only) {
   const groups = new Map(tx.layers.filter(l => l.type === 'group').map(l => [l.id, l])), T = id => E.px.get(id)?.tex;
   const glowAny = !only && tx.layers.some(l => l.glow && l.visible);
   const run = glow => {
-    let [A, B] = accum; const bg = glow ? [0, 0, 0, 1] : [...tx.bg, 1];
+    let [A, B] = accum; const bg = glow ? [0, 0, 0, 1] : [...tx.bg, tx.clear ? 0 : 1];
     c.use().tex('uDst', whiteTex).tex('uSrc', whiteTex).i('uOut', 0).i('uKind', 9).f4('uSolid', only ? [0, 0, 0, 0] : bg).i2('uDimI', w, h).tex('uOff', stack.off).i('uAlphaPaint', tx.alphaPaint ? 1 : 0); target(A); quads(c, tiles, w, h); if (only) c.i('uOut', 4);
     let clipBase = null, seen = false;
-    for (const l of tx.layers) {
-      if (l.type === 'group' || (only && !only.list.includes(l))) continue;
+    tx.layers.forEach((l, li) => {
+      if (l.type === 'group' || (only && !only.list.includes(l))) return;
       const g = l.group && groups.get(l.group); if (!l.clip) clipBase = l;
-      if (!l.visible || (g && !g.visible)) continue;
-      if (l.clip && clipBase && !clipBase.visible) continue;
-      if (glow) { if (l.glow) seen = true; else if (!seen || l.blend || l.type === 'adjust') continue; }
-      const solid = l.type === 'fill' && l.fill.kind === 'solid', src = solid || l.type === 'adjust' ? null : T(l.px); if (!solid && l.type !== 'adjust' && !src) continue;
-      c.i('uKind', l.type === 'base' ? 0 : solid ? 2 : l.type === 'adjust' ? 3 : 1).i('uGlow', glow ? (l.glow ? 2 : 1) : 0).i('uBlend', l.blend || 0)
-        .f('uOpacity', l.opacity * (g ? g.opacity : 1)).f4('uAdj', l.adj || [0, 0, 0, 0]).f4('uAdj2', l.adj2 || [0, 0, 0, 0]);
-      if (solid) c.f4('uSolid', [...l.fill.color, 1]);
+      if (!l.visible || (g && !g.visible) || belowOf(tx.layers, li)) return;
+      if (l.clip && clipBase && !clipBase.visible) return;
+      if (glow) { if (l.glow) seen = true; else if (!seen || l.blend || l.type === 'adjust') return; }
+      const solid = l.type === 'fill' && l.fill.kind === 'solid', src = solid || l.type === 'adjust' ? null : T(l.px); if (!solid && l.type !== 'adjust' && !src) return;
+      const own = tx.layers.filter((a, i) => a.visible && i > li && belowOf(tx.layers, i) === l && (!only || only.list.includes(a))), pre = own.length ? adjusted(c, l, own, src, st, tiles, w, h, T) : null; c.i('uOut', only ? 4 : 0);
+      c.i('uKind', l.type === 'base' ? 0 : solid && !pre ? 2 : l.type === 'adjust' ? 3 : 1).i('uGlow', glow ? (l.glow ? 2 : 1) : 0).i('uBlend', l.blend || 0)
+        .f('uOpacity', l.opacity * (g ? g.opacity : 1));
+      adjust(c, l); if (solid) c.f4('uSolid', [...l.fill.color, 1]);
       const M = l.mask && l.mask.on && T(l.mask.px), GM = g && g.mask && g.mask.on && T(g.mask.px);
       c.i('uHasMask', M ? 1 : 0).i('uHasG', GM ? 1 : 0).tex('uMask', M || whiteTex).tex('uGMask', GM || whiteTex);
       const cb = l.clip && clipBase !== l ? clipBase : null, cs = cb && cb.type !== 'base' && !(cb.type === 'fill' && cb.fill.kind === 'solid') && T(cb.px), cm = cb && cb.mask && cb.mask.on && T(cb.mask.px);
       c.i('uHasClip', cs ? 1 : 0).i('uHasClipMask', cm ? 1 : 0).f('uClipA', cb ? cb.opacity : 1).tex('uClip', cs || whiteTex).tex('uClipMask', cm || whiteTex);
-      const onG = st?.mask && GM && st.layer === g.id; strokeUniforms(c, st && (st.layer === l.id || onG) ? st : null); if (onG) c.i('uST', 2);
-      c.tex('uSrc', src || whiteTex).tex('uDst', A); target(B); quads(c, tiles, w, h); [A, B] = [B, A];
-    }
+      const onG = st?.mask && GM && st.layer === g.id; strokeUniforms(c, st && ((st.layer === l.id && !(pre && !st.mask)) || onG) ? st : null); if (onG) c.i('uST', 2);
+      c.tex('uSrc', pre || src || whiteTex).tex('uDst', A); target(B); quads(c, tiles, w, h); [A, B] = [B, A];
+    });
     if (only) { copyTiles(A, only.px.tex, tiles); only.px.touch(tiles); return; }
     const out = glow ? stack.glow : stack.comp;
     P.copy.use().tex('uSrc', A).tex('uOff', GL_NULL_OFF()).i('uUseOff', 0); target(out); quads(P.copy, tiles, w, h); mips(out, tiles);

@@ -17,8 +17,10 @@ namespace AviCreator
     {
         const string k_Temp = "Assets/AviCreatorTemp";
 
-        public static void Export(GameObject avatar, string path)
+        /// <summary>save: the avatar's Avi Creator Essentials project, to send its layers along, or null. Returns how many went.</summary>
+        public static int Export(GameObject avatar, string path, EssentialsSave save = null)
         {
+            int layers = 0;
             var manifest = new ModelManifest { name = avatar.name, avatar = new AvatarInfo { name = avatar.name } };
             var materials = new Dictionary<Material, int>();
             var textures = new Dictionary<Texture, int>();
@@ -47,13 +49,14 @@ namespace AviCreator
                     foreach (var kv in materials.OrderBy(m => m.Value))
                     {
                         Progress(kv.Key != null ? kv.Key.name : "", 0.3f + 0.7f * done++ / materials.Count);
-                        AddTextures(zip, manifest, manifest.materials[kv.Value], kv.Key, textures);
+                        AddTextures(zip, manifest, manifest.materials[kv.Value], kv.Key, textures, save, ref layers);
                     }
                     zip.Add("manifest.json", Encoding.UTF8.GetBytes(JsonUtility.ToJson(manifest)), true);
                     zip.Finish();
                 }
                 if (File.Exists(path)) File.Delete(path);
                 File.Move(partial, path);
+                return layers;
             }
             finally
             {
@@ -309,7 +312,7 @@ namespace AviCreator
 
         // ------------------------------------------------------------------ textures
 
-        static void AddTextures(AviZipWriter zip, ModelManifest manifest, ModelManifest.Mat info, Material m, Dictionary<Texture, int> known)
+        static void AddTextures(AviZipWriter zip, ModelManifest manifest, ModelManifest.Mat info, Material m, Dictionary<Texture, int> known, EssentialsSave save, ref int layers)
         {
             var shader = m.shader;
             if (shader == null) return;
@@ -327,6 +330,16 @@ namespace AviCreator
                 var tex = m.GetTexture(prop);
                 if (tex == null || !(tex is Texture2D || tex is RenderTexture)) continue;
                 string role = roles.TryGetValue(prop, out var r) ? r : "data";
+                Vector2 scale = m.GetTextureScale(prop), offset = m.GetTextureOffset(prop);
+                var saved = save?.Take(m, prop, tex);
+                if (saved != null && AddSaved(zip, manifest, saved, save, tex, tex.name, role) is int own && own >= 0)
+                {
+                    // Its own texture entry: in the painter, every material has its own layers even where the image is shared.
+                    layers += manifest.textures[own].layers.Count;
+                    info.hidden |= saved.hidden;
+                    info.textures.Add(new ModelManifest.MatTex { prop = prop, role = role, tex = own, st = new[] { scale.x, scale.y, offset.x, offset.y } });
+                    continue;
+                }
                 if (!known.TryGetValue(tex, out int index))
                 {
                     index = AddTexture(zip, manifest, tex, role);
@@ -334,9 +347,43 @@ namespace AviCreator
                 }
                 if (index < 0) continue;
                 if (role != "data" && manifest.textures[index].role == "data") manifest.textures[index].role = role;
-                Vector2 scale = m.GetTextureScale(prop), offset = m.GetTextureOffset(prop);
                 info.textures.Add(new ModelManifest.MatTex { prop = prop, role = role, tex = index, st = new[] { scale.x, scale.y, offset.x, offset.y } });
             }
+            // Painted there, but not on the avatar yet, like a new emission map.
+            foreach (var saved in save?.Rest(m) ?? new List<EssentialsSave.Set>())
+            {
+                string role = Roles.Props.FirstOrDefault(r => r.Value.Contains(saved.property)).Key ?? "data";
+                if (role != "data" && info.textures.Any(t => t.role == role)) role = "data";
+                int index = AddSaved(zip, manifest, saved, save, null, m.name + saved.property, role);
+                if (index < 0) continue;
+                layers += manifest.textures[index].layers.Count;
+                info.textures.Add(new ModelManifest.MatTex { prop = saved.property, role = role, tex = index, st = new[] { 1f, 1f, 0f, 0f } });
+            }
+        }
+
+        /// <summary>Writes a saved layer stack. Returns -1 when nothing in it can be used, so the plain texture goes instead.</summary>
+        static int AddSaved(AviZipWriter zip, ModelManifest manifest, EssentialsSave.Set saved, EssentialsSave save, Texture tex, string name, string role)
+        {
+            int index = manifest.textures.Count;
+            var stack = save.Layers(saved, out byte[] image);
+            if (stack.Count == 0) return -1;
+            var info = new ModelManifest.Tex
+            {
+                file = $"textures/{index}_{Avatars.Safe(name)}.png", name = name, role = role, width = saved.width, height = saved.height,
+                guid = tex != null ? Avatars.IdOf(tex).guid : "", path = tex != null ? AssetDatabase.GetAssetPath(tex) ?? "" : "",
+                srgb = role != "normal" && (tex == null || !(AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(tex)) is TextureImporter t) || (t.sRGBTexture && t.textureType != TextureImporterType.NormalMap)),
+                layers = new List<ModelManifest.Layer>(),
+            };
+            zip.Add(info.file, image, false);
+            for (int i = 0; i < stack.Count; i++)
+            {
+                var (layer, pixels, mask) = stack[i];
+                if (pixels != null) zip.Add(layer.file = $"layers/{index}_{i}.png", pixels, false);
+                if (mask != null) zip.Add(layer.mask = $"layers/{index}_{i}_mask.png", mask, false);
+                info.layers.Add(layer);
+            }
+            manifest.textures.Add(info);
+            return index;
         }
 
         static int AddTexture(AviZipWriter zip, ModelManifest manifest, Texture tex, string role)

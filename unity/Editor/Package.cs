@@ -18,7 +18,22 @@ namespace AviCreator
         [Serializable] public class MeshInfo { public string file = "mesh.bin"; public int vertexCount, indexCount; }
         [Serializable] public class Obj { public string name, path; public bool active; }
         [Serializable] public class Submesh { public int @object, material, start, count; }
-        [Serializable] public class Tex { public string file, name, guid, path, role; public bool srgb; }
+        [Serializable] public class Tex { public string file, name, guid, path, role; public bool srgb; public int width, height; public List<Layer> layers; }
+
+        /// <summary>A layer painted in Avi Creator Essentials, bottom first. kind: base (the texture file itself), paint, fill or adjust.</summary>
+        [Serializable]
+        public class Layer
+        {
+            public string name, kind, file, mask;
+            public bool visible, maskOn, clip, flip;
+            public float opacity;
+            public int blend, mode;
+            public float[] color, hsl;
+            public Adjust adjust;
+        }
+
+        [Serializable] public class Adjust { public float[] srcMean, srcStd, refMean, refStd, srcHist, refHist; public bool refValid; }
+
         [Serializable] public class MatTex { public string prop, role; public int tex; public float[] st; }
 
         [Serializable]
@@ -26,6 +41,7 @@ namespace AviCreator
         {
             public string name, guid, path, fileId, shader;
             public int cull, mode;
+            public bool hidden;
             public float cutoff;
             public float[] color, emissionColor;
             public List<Slot> slots = new List<Slot>();

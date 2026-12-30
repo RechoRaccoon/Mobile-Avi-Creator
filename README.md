@@ -4,7 +4,7 @@ Texture painting for VRChat avatars on Android.
 
 - **App and plugin:** https://rechoraccoon.github.io/Mobile-Avi-Creator/
 
-1. In Unity, open **Tools > Avi Creator**, pick the avatar and press **Export**. Get the zip onto the phone.
+1. In Unity, open **Tools > Avi Creator**, pick the avatar and press **Export**. Get the zip onto the phone. If the avatar has a saved project in [Avi Creator Essentials](https://github.com/RechoRaccoon/Avi-Creator-Essentials-Unity-Plugin-Legacy), its layers come along.
 2. In the app, tap **Import avatar** and paint.
 3. Tap **Export for Unity** in the menu, get the zip back to the PC, and press **Import** in the same Unity window.
 
@@ -18,6 +18,7 @@ Texture painting for VRChat avatars on Android.
 | Ctrl + right drag, Ctrl + left drag | Size and hardness, flow and angle |
 | Shift + right drag | Turn the light |
 | S + left / middle / right drag | Turn / move / scale the stencil or selected reference |
+| B, S | Brush, linked selection; again for the previous tool |
 | 1 2 3 4 5 6 7 8, P | Brush, eraser, stencil, fill, smudge, clone, path, select, picker |
 | [ ], X, D, L | Brush size, swap colours, lazy mouse, symmetry |
 | F, F2 / F3, M / C, Tab | Frame, 3D / UV view, shader modes, hide the interface |
