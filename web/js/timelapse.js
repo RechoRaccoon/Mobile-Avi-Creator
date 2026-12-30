@@ -3,7 +3,7 @@
 import { S, H, say, onChange } from './doc.js';
 import { DB } from './db.js';
 
-const MAX = 4000, W = 720, key = i => `${S.p.id}/tl/${String(i).padStart(7, '0')}`;
+const MAX = 8000, W = 720, key = i => `${S.p.id}/tl/${String(i).padStart(7, '0')}`;
 export const TL = { want: false, last: -1, lastT: 0, busy: false };
 export const count = () => S.p?.tl?.n || 0;
 const st = () => S.p.tl ||= { n: 0, every: 1, seen: 0, on: true };
