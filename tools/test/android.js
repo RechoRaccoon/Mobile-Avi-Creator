@@ -19,7 +19,7 @@ const start = async () => { sh(`am start -n ${ACT} --ez inspect true`); await at
 const at = async sel => ev(`(() => { const e = ${sel}, r = e.getBoundingClientRect(), k = devicePixelRatio; return [(r.x + r.width / 2) * k, (r.y + r.height / 2) * k].map(Math.round); })()`), tap = async sel => { const [x, y] = await at(sel); sh(`input tap ${x} ${y}`); await sleep(700); };
 const text = t => `[...document.querySelectorAll('button,#home *')].reverse().find(e => e.textContent.trim() === '${t}')`;
 (async () => {
-  adb('install', '-r', process.argv[2]); console.log(sh('dumpsys package com.google.android.webview | grep versionName | head -1')); await start(); shot('home');
+  adb('install', '-r', process.argv[2]); console.log(sh('dumpsys package com.google.android.webview | grep versionName | head -1')); if (sh('getprop ro.kernel.qemu') === '1' || sh('getprop ro.boot.qemu') === '1') { sh('settings put secure immersive_mode_confirmations confirmed'); sh('settings put global hide_error_dialogs 1'); } sh('am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true'); await start(); await sleep(3000); shot('home');
   await tap(text('Demo')); ok(await until('!!app.S.p && !app.S.busy'), 'demo opens'); await sleep(2000);
   console.log(await ev(() => { const g = document.getElementById('gl').getContext('webgl2'), r = document.documentElement; return JSON.stringify([innerWidth, innerHeight, devicePixelRatio, g.getParameter(g.VERSION), r.style.getPropertyValue('--st'), navigator.userAgent]); }));
   const k = await ev('devicePixelRatio'), c = await ev('app.K.T.color = [1, 0, 0]; app.K.T.brush.size = .03; app.View.updateCam(); app.View.project([0, .95, .1]).slice(0, 2)'), X = Math.round(c[0] * k), Y = Math.round(c[1] * k);
