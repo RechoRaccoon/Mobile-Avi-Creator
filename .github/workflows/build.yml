@@ -28,7 +28,7 @@ jobs:
         suite: [paint layers, select path, persist projects, io models refs]
     steps:
       - uses: actions/checkout@v5
-      - run: pip install --break-system-packages pillow
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg && pip install --break-system-packages pillow
       - run: npm install --no-save playwright@1.56.1
       - run: for s in ${{ matrix.suite }}; do node tools/test/run.js $s || bad=1; done; exit ${bad:-0}
         env:
