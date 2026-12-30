@@ -1,6 +1,6 @@
 // The paint engine. Every layer is a GPU texture. Strokes are drawn by rasterising the model into UV space and measuring
 // each texel's 3D distance to the brush, so paint has no seams and no stretching. Undo and saving work on 256px tiles.
-import { gl, HALF, program, texture, target, free, levelsFor } from './gl.js';
+import { blank, gl, HALF, program, texture, target, free, levelsFor } from './gl.js';
 import { clamp, dot, sub, cross, norm } from './math.js';
 
 export const TILE = 128, STILE = 256, MAXD = 8;
@@ -113,7 +113,7 @@ export function initEngine() {
   [[0, 3, 0], [1, 3, 12], [2, 2, 24], [3, 2, 32]].forEach(([l, n, o]) => { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, gl.FLOAT, false, 40, o); });
   gl.bindVertexArray(null);
   whiteTex = E.white = texture(1, 1); gl.bindTexture(gl.TEXTURE_2D, whiteTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
-  GL_NULL_OFF();
+  blank.float = whiteTex; blank.int = GL_NULL_OFF();
   const mem = navigator.deviceMemory || 4; E.budget = (mem >= 8 ? 1400 : mem >= 4 ? 700 : 350) * 1e6;
 }
 

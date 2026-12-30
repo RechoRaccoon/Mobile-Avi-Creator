@@ -2,12 +2,13 @@
 const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '../../web'), OUT = process.env.OUT || path.join(require('os').tmpdir(), 'avi-shots'); fs.mkdirSync(OUT, { recursive: true });
 const TYPE = { html: 'text/html', js: 'text/javascript', css: 'text/css' };
-// Android's driver rejects a draw that samples any level of the texture it draws into; desktop Chrome lets different levels pass.
+// Android's driver skips a draw that samples any level of the texture it draws into, or an integer texture as a float one. Desktop Chrome is laxer.
 const STRICT = () => {
   const G = WebGL2RenderingContext.prototype, wrap = (n, f) => { const o = G[n]; G[n] = function (...a) { f.call(this, a); return o.apply(this, a); }; }; let unit = 0, fb = null, prog = null; const bound = [], att = new Map(), units = new Map();
   wrap('activeTexture', ([u]) => { unit = u - 33984; }); wrap('bindTexture', ([t, x]) => { if (t === 3553) bound[unit] = x; }); wrap('bindFramebuffer', ([t, f]) => { if (t !== 36008) fb = f; }); wrap('framebufferTexture2D', ([, a, , x]) => { if (!att.has(fb)) att.set(fb, {}); att.get(fb)[a] = x; }); wrap('useProgram', ([p]) => { prog = p; }); wrap('deleteTexture', ([t]) => { bound.forEach((b, i) => { if (b === t) bound[i] = null; }); });
-  const samplers = (g, p) => { if (!units.has(p)) { const l = []; for (let i = 0; i < g.getProgramParameter(p, 35718); i++) { const a = g.getActiveUniform(p, i); if ([35678, 36298].includes(a.type)) l.push(g.getUniform(p, g.getUniformLocation(p, a.name))); } units.set(p, l); } return units.get(p); };
-  for (const n of ['drawArrays', 'drawElements', 'drawArraysInstanced']) wrap(n, function () { if (!fb) return; const a = Object.values(att.get(fb) || {}); for (const u of samplers(this, prog)) if (bound[u] && a.includes(bound[u])) console.error('draws into a texture it reads ' + new Error().stack.split('\n').slice(2, 5).join('|')); });
+  const ints = new WeakSet(); wrap('texStorage2D', ([, , f]) => { if (f === 33335) ints.add(bound[unit]); });
+  const samplers = (g, p) => { if (!units.has(p)) { const l = []; for (let i = 0; i < g.getProgramParameter(p, 35718); i++) { const a = g.getActiveUniform(p, i); if ([35678, 36298].includes(a.type)) l.push([g.getUniform(p, g.getUniformLocation(p, a.name)), a.type === 36298, a.name]); } units.set(p, l); } return units.get(p); };
+  for (const n of ['drawArrays', 'drawElements', 'drawArraysInstanced']) wrap(n, function () { const a = fb ? Object.values(att.get(fb) || {}) : []; for (const [u, int, name] of samplers(this, prog)) if (!bound[u] || a.includes(bound[u]) || ints.has(bound[u]) !== int) console.error('unsafe texture in ' + name + (bound[u] ? '' : ' (none)') + new Error().stack.split('\n').slice(2, 5).join('|')); });
 };
 exports.start = async name => {
   const srv = http.createServer((q, r) => { const f = path.join(ROOT, q.url === '/' ? 'index.html' : q.url.split('?')[0]); fs.readFile(f, (e, d) => { r.writeHead(e ? 404 : 200, { 'content-type': TYPE[f.split('.').pop()] || 'application/octet-stream' }); r.end(d); }); }); await new Promise(r => srv.listen(0, '127.0.0.1', r));

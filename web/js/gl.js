@@ -11,6 +11,8 @@ export function initGL(canvas) {
   return gl;
 }
 const HEAD = '#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;precision highp isampler2D;\n';
+/** What a sampler reads until it is given a texture. Leftovers in a slot can be the texture being drawn into, or of the wrong kind, and Android then skips the draw. */
+export const blank = { float: null, int: null };
 export function program(vs, fs) {
   const p = gl.createProgram();
   for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
@@ -22,20 +24,20 @@ export function program(vs, fs) {
   if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(p));
   const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0; let unit = 0;
   gl.useProgram(p);
-  const units = {};
+  const units = {}, kinds = [];
   for (let i = 0; i < n; i++) {
     const a = gl.getActiveUniform(p, i), name = a.name.replace('[0]', ''); u[name] = gl.getUniformLocation(p, a.name);
-    if (a.type === gl.SAMPLER_2D || a.type === gl.INT_SAMPLER_2D) { gl.uniform1i(u[name], unit); units[name] = unit++; }
+    if (a.type === gl.SAMPLER_2D || a.type === gl.INT_SAMPLER_2D) { gl.uniform1i(u[name], unit); kinds.push(a.type === gl.SAMPLER_2D ? 'float' : 'int'); units[name] = unit++; }
   }
   const set = (f, name, ...v) => u[name] && f.call(gl, u[name], ...v);
   return {
-    p, u, use() { gl.useProgram(p); return this; },
+    p, u, use() { gl.useProgram(p); kinds.forEach((k, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, blank[k]); }); return this; },
     i(n, v) { set(gl.uniform1i, n, v); return this; }, f(n, v) { set(gl.uniform1f, n, v); return this; },
     f2(n, a, b) { set(gl.uniform2f, n, a, b); return this; }, f3(n, v) { set(gl.uniform3f, n, v[0], v[1], v[2]); return this; },
     f4(n, v) { set(gl.uniform4f, n, v[0], v[1], v[2], v[3] ?? 1); return this; }, i2(n, a, b) { set(gl.uniform2i, n, a, b); return this; },
     m4(n, m) { set(gl.uniformMatrix4fv, n, false, m); return this; }, m3(n, m) { set(gl.uniformMatrix3fv, n, false, m); return this; },
     f4v(n, v) { set(gl.uniform4fv, n, v); return this; },
-    tex(n, t) { if (n in units) { gl.activeTexture(gl.TEXTURE0 + units[n]); gl.bindTexture(gl.TEXTURE_2D, t || null); } return this; },
+    tex(n, t) { if (n in units) { gl.activeTexture(gl.TEXTURE0 + units[n]); gl.bindTexture(gl.TEXTURE_2D, t || blank[kinds[units[n]]]); } return this; },
   };
 }
 export function texture(w, h, fmt = gl.RGBA8, { levels = 1, linear = false, wrap = gl.CLAMP_TO_EDGE, aniso = false } = {}) {
