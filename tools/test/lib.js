@@ -4,7 +4,7 @@ const ROOT = path.join(__dirname, '../../web'), OUT = process.env.OUT || path.jo
 const TYPE = { html: 'text/html', js: 'text/javascript', css: 'text/css' };
 exports.start = async name => {
   const srv = http.createServer((q, r) => { const f = path.join(ROOT, q.url === '/' ? 'index.html' : q.url.split('?')[0]); fs.readFile(f, (e, d) => { r.writeHead(e ? 404 : 200, { 'content-type': TYPE[f.split('.').pop()] || 'application/octet-stream' }); r.end(d); }); }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
-  const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }), cx = await b.newContext({ viewport: { width: 400, height: 860 }, hasTouch: true, deviceScaleFactor: 1, acceptDownloads: true }), p = await cx.newPage(), errs = [];
+  const b = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }), cx = await b.newContext({ viewport: { width: 400, height: 860 }, hasTouch: true, deviceScaleFactor: 1, acceptDownloads: true }), p = await cx.newPage(), errs = [];
   p.on('console', m => { if (['error', 'warning'].includes(m.type()) && !/ReadPixels|favicon|404|queueSerial/.test(m.text())) errs.push(m.text().slice(0, 400)); }); p.on('pageerror', e => errs.push('PAGE ' + (e.stack || e).slice(0, 500)));
   await p.goto(`http://127.0.0.1:${srv.address().port}/`); await p.waitForFunction(() => window.app && document.querySelector('#home.show'));
   const cdp = await cx.newCDPSession(p), T = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((q, i) => ({ x: q[0], y: q[1], id: i })) }); let fails = 0;

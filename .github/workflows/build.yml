@@ -25,12 +25,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [paint layers, select path, persist projects, io models]
+        suite: [paint layers, select path, persist projects, io models refs]
     steps:
       - uses: actions/checkout@v5
       - run: pip install --break-system-packages pillow
-      - run: npm install --no-save playwright@1.56.1 && npx playwright install --with-deps chromium-headless-shell
+      - run: npm install --no-save playwright@1.56.1
       - run: for s in ${{ matrix.suite }}; do node tools/test/run.js $s || bad=1; done; exit ${bad:-0}
+        env:
+          CHROME: /usr/bin/google-chrome
 
   android:
     runs-on: ubuntu-latest
